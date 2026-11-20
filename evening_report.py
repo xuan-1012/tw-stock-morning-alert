@@ -4,7 +4,8 @@
    data/market/YYYYMMDD.csv (the workflow commits it, keeping the last 130 sessions).
 2. Builds the after-close analysis: market breadth, watchlist levels, Claude's S2 rules (market filter,
    breakouts), whole-market scan, and how this morning's opening estimate did.
-3. E-mails it. The simulated accounts live on the user's PC, so they are not in this e-mail.
+3. Updates Claude's simulated S2 account (claude_account.py; master copy data/claude_account.json, the PC
+   dashboard only downloads it) and e-mails everything. The user's own simulated account stays on the PC.
 Local test: python evening_report.py --dry-run
 """
 import csv
@@ -251,7 +252,20 @@ def build(dry=False):
         L += pick_lines(ups[:5], bars, nm, buy=False)
     else:
         L.append("【Claude 推薦股票】今天不推薦：沒有股票突破 55 日高點")
-    L.append("  （Claude 模擬帳戶的持股與損益在你電腦上的看盤台）")
+    L.append("")
+    try:                                   # Claude's simulated account: master copy in data/claude_account.json
+        import claude_account
+
+        def filt(d):
+            x = e[e.date <= d].close
+            if len(x) < 200:
+                return None, None, None
+            m = float(x.tail(200).mean())
+            return bool(x.iloc[-1] > m), float(x.iloc[-1]), m
+        real = not dry and not any(a.startswith("--day=") for a in sys.argv)
+        L += claude_account.mail_lines(claude_account.update(bars, today, filt, keep=real), bars, nm, today)
+    except Exception as ex:
+        L.append(f"【Claude 模擬帳戶】更新失敗：{ex}（明天會自動補跑）")
     L.append("")
     L.append(f"【全市場掃描】{n} 檔（日均成交額 ≥ 5,000 萬）：創 55 日新高 {len(ups)} 檔、跌破 20 日低點 {len(dns)} 檔")
     if ups:
