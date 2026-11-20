@@ -3,7 +3,12 @@ name: 收盤分析
 on:
   schedule:
     - cron: "40 9 * * 1-5"    # 09:40 UTC Mon-Fri = 17:40 Taipei (GitHub may start it a few minutes late)
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      test_args:
+        description: "測試用參數，例如 --day=2026-11-19 --refetch（平常留空）"
+        required: false
+        default: ""
 
 permissions:
   contents: write              # to commit today's whole-market close into data/market
@@ -22,7 +27,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: python evening_report.py
+      - run: python evening_report.py ${{ inputs.test_args }}
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}

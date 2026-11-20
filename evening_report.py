@@ -110,6 +110,8 @@ def build(dry=False):
     ymd = now.strftime("%Y%m%d")
     if twse_closed(today):
         return None, f"{today} 台股休市，不寄信"
+    if "--refetch" in sys.argv and (MKT / f"{ymd}.csv").exists():
+        (MKT / f"{ymd}.csv").unlink()          # test hook: prove the exchanges are reachable from here
     if not (MKT / f"{ymd}.csv").exists():
         for attempt in range(6):
             try:
@@ -234,6 +236,8 @@ if __name__ == "__main__":
         print(body)
         sys.exit(0)
     print(subject + "\n\n" + body)
+    if any(a.startswith("--day=") for a in sys.argv):
+        subject = "【測試】" + subject
     if not dry:
         send(subject, body)
         print("\n已寄出")
