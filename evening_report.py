@@ -302,15 +302,25 @@ def build(dry=False):
     return f"【收盤分析】{today} 加權 {(t_last / t_prev - 1) * 100:+.2f}%｜上漲 {up}／下跌 {down}", "\n".join(L)
 
 
+SENT = HERE / "data" / "last_sent.txt"   # committed by the workflow, so a 2nd run the same day does not mail again
+
+
 if __name__ == "__main__":
     dry = "--dry-run" in sys.argv
+    test = any(a.startswith("--day=") for a in sys.argv)
+    today = datetime.now(TPE).strftime("%Y-%m-%d")
+    if not dry and not test and SENT.exists() and SENT.read_text(encoding="utf-8").strip() == today:
+        print(f"{today} 的收盤分析已經寄過，不重複寄")
+        sys.exit(0)
     subject, body = build(dry)
     if subject is None:
         print(body)
         sys.exit(0)
     print(subject + "\n\n" + body)
-    if any(a.startswith("--day=") for a in sys.argv):
+    if test:
         subject = "【測試】" + subject
     if not dry:
         send(subject, body)
+        if not test:
+            SENT.write_text(today, encoding="utf-8")
         print("\n已寄出")
