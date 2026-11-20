@@ -12,3 +12,9 @@
 - 改自選股：倉庫 Settings → Secrets and variables → Actions → Variables → `WATCH_CODES`（例：`2327,4909,2330`）
 - 密碼放在倉庫 Settings → Secrets：`GMAIL_USER`、`GMAIL_APP_PASSWORD`、`MAIL_TO`（程式碼裡沒有任何密碼或信箱）
 - 本機試跑（不寄信）：`python morning_alert.py --dry-run`
+
+# 收盤分析（雲端）
+
+每個交易日台北 17:40（日本 18:40），`evening_report.py` 下載當天全市場收盤（證交所＋櫃買中心，核對日期），存進 `data/market/`（保留最近 130 個交易日），寄出收盤分析：大盤漲跌家數、Claude S2 規則判斷、全市場掃描、自選股、早上開盤估計的對答案。模擬帳戶在使用者電腦上，不在這封信裡。
+
+本機試跑：`python evening_report.py --dry-run --day=2026-11-19`

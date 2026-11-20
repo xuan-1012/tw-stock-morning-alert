@@ -1,0 +1,239 @@
+"""收盤分析 — runs in GitHub Actions every weekday ~17:40 Taipei. Rule-based, no AI, no tokens.
+
+1. Downloads today's whole-market close (TWSE MI_INDEX + TPEx /www/ dailyQuotes, date-checked) into
+   data/market/YYYYMMDD.csv (the workflow commits it, keeping the last 130 sessions).
+2. Builds the after-close analysis: market breadth, watchlist levels, Claude's S2 rules (market filter,
+   breakouts), whole-market scan, and how this morning's opening estimate did.
+3. E-mails it. The simulated accounts live on the user's PC, so they are not in this e-mail.
+Local test: python evening_report.py --dry-run
+"""
+import csv
+import io
+import sys
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+
+from morning_alert import TPE, WATCH, finmind, fit, gaps, get_json, names, night_series, send, twse_closed
+
+HERE = Path(__file__).resolve().parent
+MKT = HERE / "data" / "market"
+KEEP = 130
+_last = [0.0]
+
+
+def _get(url):
+    wait = 3.2 - (time.time() - _last[0])
+    if wait > 0:
+        time.sleep(wait)
+    _last[0] = time.time()
+    return get_json(url, timeout=90)
+
+
+def _num(s):
+    try:
+        return float(str(s).replace(",", "").strip())
+    except ValueError:
+        return None
+
+
+def valid_code(c):
+    return (len(c) == 4 and c.isdigit()) or (c.startswith("00") and 4 <= len(c) <= 6)
+
+
+def fetch_day(day):
+    """day YYYYMMDD -> rows [code, open, high, low, close, volume, value]; raises if TPEx is not ready."""
+    rows = []
+    t = _get(f"https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date={day}&type=ALLBUT0999&response=json")
+    if t.get("stat") != "OK":
+        return []
+    for tb in t.get("tables", []):
+        f = tb.get("fields") or []
+        if "證券代號" in f and "收盤價" in f and len(tb.get("data") or []) > 300:
+            i = {k: f.index(k) for k in ("證券代號", "開盤價", "最高價", "最低價", "收盤價", "成交股數", "成交金額")}
+            for r in tb["data"]:
+                c = r[i["證券代號"]].strip()
+                if valid_code(c) and _num(r[i["收盤價"]]):
+                    rows.append([c] + [_num(r[i[k]]) for k in ("開盤價", "最高價", "最低價", "收盤價", "成交股數", "成交金額")])
+    t = _get(f"https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date={day[:4]}%2F{day[4:6]}%2F{day[6:]}&response=json")
+    if str(t.get("date", "")) != day:
+        raise RuntimeError(f"櫃買中心 {day} 資料尚未公布（回傳 {t.get('date')}）")
+    for tb in t.get("tables", []):
+        f = tb.get("fields") or []
+        if "代號" in f and "收盤" in f:
+            i = {k: f.index(k) for k in ("代號", "開盤", "最高", "最低", "收盤", "成交股數", "成交金額(元)")}
+            for r in tb.get("data") or []:
+                c = r[i["代號"]].strip()
+                if valid_code(c) and _num(r[i["收盤"]]):
+                    rows.append([c] + [_num(r[i[k]]) for k in ("開盤", "最高", "最低", "收盤", "成交股數", "成交金額(元)")])
+    return rows
+
+
+def save_day(day, rows):
+    MKT.mkdir(parents=True, exist_ok=True)
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(["code", "open", "high", "low", "close", "volume", "value"])
+    w.writerows(rows)
+    (MKT / f"{day}.csv").write_text(buf.getvalue(), encoding="utf-8")
+    for old in sorted(MKT.glob("*.csv"))[:-KEEP]:
+        old.unlink()
+
+
+def load_bars():
+    out = {}
+    for p in sorted(MKT.glob("*.csv")):
+        day = f"{p.stem[:4]}-{p.stem[4:6]}-{p.stem[6:]}"
+        for r in csv.DictReader(io.StringIO(p.read_text(encoding="utf-8"))):
+            try:
+                c = float(r["close"])
+                out.setdefault(r["code"], []).append({"time": day, "open": float(r["open"] or c), "high": float(r["high"] or c),
+                                                      "low": float(r["low"] or c), "close": c, "value": float(r["value"] or 0)})
+            except ValueError:
+                pass
+    return out
+
+
+def levels(b):
+    prior = b[:-1]
+    return max(x["high"] for x in prior[-55:]), min(x["low"] for x in prior[-20:]), sum(x["value"] for x in b[-20:]) / 20
+
+
+def build(dry=False):
+    now = datetime.now(TPE)
+    for a in sys.argv:                         # test hook: --day=2026-11-19 builds that day's report
+        if a.startswith("--day="):
+            now = datetime.strptime(a[6:], "%Y-%m-%d").replace(hour=18, tzinfo=TPE)
+    today = now.strftime("%Y-%m-%d")
+    ymd = now.strftime("%Y%m%d")
+    if twse_closed(today):
+        return None, f"{today} 台股休市，不寄信"
+    if not (MKT / f"{ymd}.csv").exists():
+        for attempt in range(6):
+            try:
+                rows = fetch_day(ymd)
+                if rows:
+                    save_day(ymd, rows)
+                break
+            except RuntimeError as e:
+                print(e, "→ 5 分鐘後重試")
+                time.sleep(300)
+    if not (MKT / f"{ymd}.csv").exists():
+        return None, "今天的全市場資料還沒公布，不寄信"
+    bars = load_bars()
+    nm = names(list(bars))
+    L = [f"收盤分析｜{today}（{'一二三四五'[now.weekday()]}）", ""]
+
+    # 1) market
+    tx = finmind("TaiwanStockPrice", "TAIEX", (now - timedelta(days=10)).strftime("%Y-%m-%d"))
+    tx = tx[tx.close > 0]
+    t_last, t_prev = float(tx.close.iloc[-1]), float(tx.close.iloc[-2])
+    up = down = flat = lu = ld = 0
+    value = 0.0
+    for b in bars.values():
+        if len(b) < 2 or b[-1]["time"] != today:
+            continue
+        r = b[-1]["close"] / b[-2]["close"] - 1 if b[-2]["close"] else 0
+        value += b[-1]["value"]
+        up += r > 0.0001
+        down += r < -0.0001
+        flat += abs(r) <= 0.0001
+        lu += r >= 0.095
+        ld += r <= -0.095
+    L.append(f"【大盤】加權指數 {t_last:,.2f}（{(t_last / t_prev - 1) * 100:+.2f}%）")
+    L.append(f"  上漲 {up} 家／下跌 {down} 家／平盤 {flat} 家；漲停約 {lu}、跌停約 {ld}；成交值約 {value / 1e8:,.0f} 億")
+    L.append("  盤勢：" + ("多方占優" if up > down * 1.5 else "空方占優" if down > up * 1.5 else "多空拉鋸"))
+
+    # 2) S2 market filter (0050 vs its 200-day average, split-adjusted via FinMind)
+    e = finmind("TaiwanStockPrice", "0050", (now - timedelta(days=420)).strftime("%Y-%m-%d"))
+    e = e[e.close > 0].reset_index(drop=True)
+    sp = finmind("TaiwanStockSplitPrice", "0050", "2000-01-01")
+    for _, s in sp.iterrows():
+        if s.after_price:
+            e.loc[e.date < s.date, "close"] /= s.before_price / s.after_price
+    sma = e.close.tail(200).mean()
+    on = e.close.iloc[-1] > sma
+    L.append("")
+    L.append(f"【Claude S2 策略】大盤濾網：0050 收 {e.close.iloc[-1]:.2f}，200 日均線 {sma:.2f} → "
+             + ("開（可以買新股票）" if on else f"關（不買新股票；0050 要再漲 {(sma / e.close.iloc[-1] - 1) * 100:.1f}% 才會打開）"))
+
+    # 3) scan
+    ups, dns, n = [], [], 0
+    for code, b in bars.items():
+        if len(b) < 56 or b[-1]["time"] != today:
+            continue
+        hi55, lo20, val = levels(b)
+        if val < 50e6:
+            continue
+        n += 1
+        if b[-1]["close"] > hi55:
+            ups.append((val, code, b[-1]["close"], hi55))
+        elif b[-1]["close"] < lo20:
+            dns.append((val, code))
+    ups.sort(reverse=True)
+    dns.sort(reverse=True)
+    if on and ups:
+        L.append("  依規則明天開盤會買（成交額最大的前 5 檔，每檔約帳戶 20%）："
+                 + "、".join(f"{c}{nm.get(c, '')}（收 {px:g} > 55 日高 {h:.1f}）" for _, c, px, h in ups[:5]))
+    elif ups:
+        L.append(f"  今天有 {len(ups)} 檔突破 55 日高點，但濾網關閉，一檔都不買")
+    else:
+        L.append("  今天沒有股票突破 55 日高點，不買")
+    L.append("  （Claude 模擬帳戶的持股與損益在你電腦上的看盤台）")
+    L.append("")
+    L.append(f"【全市場掃描】{n} 檔（日均成交額 ≥ 5,000 萬）：創 55 日新高 {len(ups)} 檔、跌破 20 日低點 {len(dns)} 檔")
+    if ups:
+        L.append("  新高（成交額前 10）：" + "、".join(f"{c}{nm.get(c, '')}" for *_, c, _p, _h in [(u[0], u[1], u[2], u[3]) for u in ups[:10]]))
+    if dns:
+        L.append("  破底（成交額前 10）：" + "、".join(f"{c}{nm.get(c, '')}" for _, c in dns[:10]))
+
+    # 4) watchlist
+    L.append("")
+    L.append("【自選股】")
+    for c in WATCH:
+        b = bars.get(c)
+        if not b or b[-1]["time"] != today or len(b) < 56:
+            L.append(f"  {c} {nm.get(c, '')}：今天沒有資料")
+            continue
+        hi55, lo20, _ = levels(b)
+        last, prev = b[-1]["close"], b[-2]["close"]
+        state = "突破 55 日高點（強勢）" if last > hi55 else "跌破 20 日低點（弱勢延續）" if last < lo20 else "在區間內"
+        L.append(f"  {c} {nm.get(c, '')}：收 {last:g}（{(last / prev - 1) * 100:+.2f}%），55 日高 {hi55:.1f}／20 日低 {lo20:.1f}，{state}")
+        L.append(f"    S2 進場門檻：收盤站上 {hi55:.1f}（還差 {(hi55 / last - 1) * 100:+.1f}%）且大盤濾網打開")
+
+    # 5) this morning's opening estimate vs actual
+    try:
+        start = (now - timedelta(days=800)).strftime("%Y-%m-%d")
+        night = night_series(start)
+        if today in night.index:
+            L.append("")
+            L.append("【今天早上的開盤估計 vs 實際】")
+            for code, label in [("TAIEX", "加權指數")] + [(c, f"{c} {nm.get(c, '')}") for c in WATCH]:
+                g = gaps(code, start)
+                if today not in g.index:
+                    continue
+                m = fit(night[night.index < today], g[g.index < today])
+                est = m["a"] + m["b"] * night.loc[today, "night_pct"]
+                act = g.loc[today, "gap"]
+                inr = m["lo"] <= act - est <= m["hi"]
+                L.append(f"  {label}：估 {est:+.2f}%，實際開盤 {act:+.2f}%（方向{'正確' if np.sign(est) == np.sign(act) else '錯誤'}，"
+                         f"{'在' if inr else '不在'} 80% 範圍內）")
+    except Exception as ex:
+        L.append(f"  （開盤對答案略過：{ex}）")
+
+    L += ["", "（由 GitHub Actions 在雲端自動產生，你的電腦關機也會寄出。數字來自證交所、櫃買中心、FinMind。不是投資建議。）"]
+    return f"【收盤分析】{today} 加權 {(t_last / t_prev - 1) * 100:+.2f}%｜上漲 {up}／下跌 {down}", "\n".join(L)
+
+
+if __name__ == "__main__":
+    dry = "--dry-run" in sys.argv
+    subject, body = build(dry)
+    if subject is None:
+        print(body)
+        sys.exit(0)
+    print(subject + "\n\n" + body)
+    if not dry:
+        send(subject, body)
+        print("\n已寄出")
