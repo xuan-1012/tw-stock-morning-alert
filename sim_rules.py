@@ -540,13 +540,15 @@ def process(quotes, bars_by_code, watchlist, settings, market_bars=None, market_
         f, t = fees(settings), now_tpe()
         day, stamp = t.strftime("%Y-%m-%d"), t.strftime("%m/%d %H:%M:%S")
         month = t.strftime("%Y-%m")
-        for k in ("user", "claude"):
+        # claude_cloud: Claude's account is traded by GitHub Actions (cloud/claude_account.py); the PC only shows a copy
+        ACC = ("user",) if settings.get("claude_cloud") else ("user", "claude")
+        for k in ACC:
             for r in s[k].get("rebates", []):
                 if not r["paid"] and r["month"] < month and t.day >= int(f.get("rebate_day", 10)):
                     s[k]["cash"] += r["amount"]
                     r.update(paid=True, paid_on=day)
         if market_open(t):
-            for k in ("user", "claude"):
+            for k in ACC:
                 a = s[k]
                 for o in a["orders"]:
                     if o["status"] != "open" or o.get("fill_from", o["day"]) > day:
@@ -572,7 +574,7 @@ def process(quotes, bars_by_code, watchlist, settings, market_bars=None, market_
                     why = "授權：達目標價" if w.get("target") and q["last"] >= w["target"] else "授權：達最大虧損" if stop and q["last"] <= stop else None
                     if why:
                         _fill(s["user"], w["code"], "sell", p["shares"], round(quote_fill_price(q, "sell", f), 2), why, stamp, f)
-        for k in ("user", "claude"):
+        for k in ACC:
             for o in s[k]["orders"]:
                 if o["status"] == "open" and o["type"] == "limit" and o.get("fill_from", o["day"]) < day and not o.get("gtc"):
                     o.update(status="expired", reason="當日有效（ROD）未成交")
@@ -580,7 +582,7 @@ def process(quotes, bars_by_code, watchlist, settings, market_bars=None, market_
         ready = mode != "market" or (market_bars is not None and market_day == day)
         if after_close(t) and s.get("last_signal_day") != day and ready:
             nxt = (t + timedelta(days=1)).strftime("%Y-%m-%d")
-            for k in ["claude"] + (["user"] if settings.get("authorize_claude") else []):
+            for k in [x for x in ACC if x == "claude"] + (["user"] if settings.get("authorize_claude") else []):
                 a = s[k]
                 eq = equity(a, quotes)
                 dd = eq / a["start_equity"] - 1
@@ -623,7 +625,7 @@ def process(quotes, bars_by_code, watchlist, settings, market_bars=None, market_
                         a["orders"].insert(0, {"id": f"c{day}{code}x", "code": code, "side": "sell", "shares": held["shares"],
                                                "type": "market", "day": day, "fill_from": nxt, "status": "open", "by": "claude",
                                                "placed": "收盤後", "why": f"跌破 20 日低點（收 {last:g} < {lv['lo20']:.1f}）"})
-            for k in ("user", "claude"):
+            for k in ACC:
                 a = s[k]
                 a["history"] = [h for h in a["history"] if h["day"] != day] + [{"day": day, "equity": round(equity(a, quotes))}]
             s["last_signal_day"] = day
