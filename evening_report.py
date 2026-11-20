@@ -98,6 +98,16 @@ def load_bars():
     return out
 
 
+def taiex_close(ymd):
+    """(close, change %) of the TAIEX from TWSE's own after-close index table (available right after the close)."""
+    t = _get(f"https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date={ymd}&type=IND&response=json")
+    for tb in t.get("tables", []):
+        for r in tb.get("data") or []:
+            if r and r[0] == "發行量加權股價指數":
+                return _num(r[1]), _num(r[4])
+    raise RuntimeError("證交所指數資料尚未公布")
+
+
 def levels(b):
     prior = b[:-1]
     return max(x["high"] for x in prior[-55:]), min(x["low"] for x in prior[-20:]), sum(x["value"] for x in b[-20:]) / 20
@@ -175,9 +185,16 @@ def build(dry=False):
     L = [f"收盤分析｜{today}（{'一二三四五'[now.weekday()]}）", ""]
 
     # 1) market
-    tx = finmind("TaiwanStockPrice", "TAIEX", (now - timedelta(days=10)).strftime("%Y-%m-%d"))
-    tx = tx[tx.close > 0]
-    t_last, t_prev = float(tx.close.iloc[-1]), float(tx.close.iloc[-2])
+    for attempt in range(4):
+        try:
+            t_last, t_pct = taiex_close(ymd)
+            break
+        except RuntimeError:
+            if attempt == 3:
+                raise
+            print("證交所指數尚未公布 → 5 分鐘後重試")
+            time.sleep(300)
+    t_prev = t_last / (1 + t_pct / 100)
     up = down = flat = lu = ld = 0
     value = 0.0
     for b in bars.values():
@@ -196,7 +213,9 @@ def build(dry=False):
 
     # 2) S2 market filter (0050 vs its 200-day average, split-adjusted via FinMind)
     e = finmind("TaiwanStockPrice", "0050", (now - timedelta(days=420)).strftime("%Y-%m-%d"))
-    e = e[e.close > 0].reset_index(drop=True)
+    e = e[(e.close > 0) & (e.date < today)][["date", "close"]].reset_index(drop=True)
+    if bars.get("0050") and bars["0050"][-1]["time"] == today:   # today's close straight from TWSE (FinMind updates later)
+        e.loc[len(e)] = [today, bars["0050"][-1]["close"]]
     sp = finmind("TaiwanStockSplitPrice", "0050", "2000-01-01")
     for _, s in sp.iterrows():
         if s.after_price:
@@ -264,7 +283,12 @@ def build(dry=False):
             for code, label in [("TAIEX", "加權指數")] + [(c, f"{c} {nm.get(c, '')}") for c in WATCH]:
                 g = gaps(code, start)
                 if today not in g.index:
-                    continue
+                    b = bars.get(code) or []
+                    if code == "TAIEX" or len(b) < 2 or b[-1]["time"] != today:
+                        if code == "TAIEX":
+                            L.append("  加權指數：開盤資料稍晚才更新，明天早上的開盤前提示會一起對答案")
+                        continue
+                    g.loc[today, "gap"] = (b[-1]["open"] / b[-2]["close"] - 1) * 100    # today's open from the TWSE/TPEx file
                 m = fit(night[night.index < today], g[g.index < today])
                 est = m["a"] + m["b"] * night.loc[today, "night_pct"]
                 act = g.loc[today, "gap"]
