@@ -9,6 +9,8 @@ Local test: python evening_report.py --dry-run
 """
 import csv
 import io
+import math
+import os
 import sys
 import time
 from datetime import datetime, timedelta
@@ -101,6 +103,50 @@ def levels(b):
     return max(x["high"] for x in prior[-55:]), min(x["low"] for x in prior[-20:]), sum(x["value"] for x in b[-20:]) / 20
 
 
+ACCOUNT = float(os.environ.get("ACCOUNT_SIZE") or 200_000)
+
+
+def tick(price, code=""):
+    if code.startswith("00"):
+        return 0.01 if price < 50 else 0.05
+    for lim, t in ((10, 0.01), (50, 0.05), (100, 0.1), (500, 0.5), (1000, 1.0)):
+        if price < lim:
+            return t
+    return 5.0
+
+
+def limit_up(close, code):
+    p = close * 1.1
+    t = tick(p, code)
+    return round(math.floor(p / t + 1e-9) * t, 2)
+
+
+def atr20(b):
+    trs = [max(b[i]["high"] - b[i]["low"], abs(b[i]["high"] - b[i - 1]["close"]), abs(b[i]["low"] - b[i - 1]["close"]))
+           for i in range(len(b) - 20, len(b))]
+    return sum(trs) / 20
+
+
+def pick_lines(picks, bars, nm, buy):
+    """Concrete order plan for each S2 breakout (backtest buys at the next open, no price cap — see research/s2_gap_check.py)."""
+    out = []
+    for val, code, px, h in picks:
+        b = bars[code]
+        a = atr20(b)
+        stop = px - 2 * a
+        cash = ACCOUNT * 0.2
+        sh = int(cash / (px * 1.02))
+        lu = limit_up(px, code)
+        out.append(f"  ▶ {code} {nm.get(code, '')}：收 {px:g}，突破 55 日高 {h:.1f}（+{(px / h - 1) * 100:.1f}%），日均成交額 {val / 1e8:.1f} 億")
+        if buy:
+            out.append(f"     明天：開盤買進，約 {sh:,} 股（{sh // 1000} 張 {sh % 1000} 股，約 {sh * px:,.0f} 元）。"
+                       f"整股用市價；零股只能限價，掛漲停價 {lu:g} 會以撮合價成交")
+        else:
+            out.append(f"     若濾網打開：開盤買約 {sh:,} 股（約 {sh * px:,.0f} 元）")
+        out.append(f"     停損：約 {stop:.1f}（買進價 − 2 倍 ATR，ATR {a:.1f}）；另外跌破 20 日低點或持有滿 60 個交易日就賣")
+    return out
+
+
 def build(dry=False):
     now = datetime.now(TPE)
     for a in sys.argv:                         # test hook: --day=2026-11-19 builds that day's report
@@ -176,13 +222,16 @@ def build(dry=False):
             dns.append((val, code))
     ups.sort(reverse=True)
     dns.sort(reverse=True)
+    L.append("")
     if on and ups:
-        L.append("  依規則明天開盤會買（成交額最大的前 5 檔，每檔約帳戶 20%）："
-                 + "、".join(f"{c}{nm.get(c, '')}（收 {px:g} > 55 日高 {h:.1f}）" for _, c, px, h in ups[:5]))
+        L.append(f"【Claude 推薦股票】依 S2 規則，明天開盤買進（成交額最大的前 5 檔；以帳戶 {ACCOUNT:,.0f} 元、每檔 20% 計算）")
+        L += pick_lines(ups[:5], bars, nm, buy=True)
     elif ups:
-        L.append(f"  今天有 {len(ups)} 檔突破 55 日高點，但濾網關閉，一檔都不買")
+        L.append("【Claude 推薦股票】今天不推薦：大盤濾網關閉，S2 不買新股票")
+        L.append(f"  觀察名單：今天有 {len(ups)} 檔突破 55 日高點。若濾網是開的就會買，現在只供參考，不是買進建議")
+        L += pick_lines(ups[:5], bars, nm, buy=False)
     else:
-        L.append("  今天沒有股票突破 55 日高點，不買")
+        L.append("【Claude 推薦股票】今天不推薦：沒有股票突破 55 日高點")
     L.append("  （Claude 模擬帳戶的持股與損益在你電腦上的看盤台）")
     L.append("")
     L.append(f"【全市場掃描】{n} 檔（日均成交額 ≥ 5,000 萬）：創 55 日新高 {len(ups)} 檔、跌破 20 日低點 {len(dns)} 檔")
