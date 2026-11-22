@@ -60,6 +60,7 @@ def fetch_day(day):
                 c = r[i["證券代號"]].strip()
                 if valid_code(c) and _num(r[i["收盤價"]]):
                     rows.append([c] + [_num(r[i[k]]) for k in ("開盤價", "最高價", "最低價", "收盤價", "成交股數", "成交金額")])
+    twse = {r[0] for r in rows}
     t = _get(f"https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date={day[:4]}%2F{day[4:6]}%2F{day[6:]}&response=json")
     if str(t.get("date", "")) != day:
         raise RuntimeError(f"櫃買中心 {day} 資料尚未公布（回傳 {t.get('date')}）")
@@ -71,6 +72,9 @@ def fetch_day(day):
                 c = r[i["代號"]].strip()
                 if valid_code(c) and _num(r[i["收盤"]]):
                     rows.append([c] + [_num(r[i[k]]) for k in ("開盤", "最高", "最低", "收盤", "成交股數", "成交金額(元)")])
+    n_otc = sum(1 for r in rows if r[0] not in twse)
+    if n_otc < 300:                            # TPEx can answer with the right date but an empty table while publishing
+        raise RuntimeError(f"櫃買中心 {day} 資料不完整（{n_otc} 檔）")
     return rows
 
 
