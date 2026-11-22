@@ -2,8 +2,25 @@ name: 開盤前提示
 
 on:
   schedule:
-    - cron: "40 21 * * 0-4"   # 21:40 UTC Sun-Thu = 05:40 Taipei Mon-Fri (GitHub may start it a few minutes late)
-  workflow_dispatch: {}        # "Run workflow" button for a manual test
+    # GitHub often starts scheduled runs late and sometimes skips them, so fire several times;
+    # data/morning_sent.txt makes every run after the first successful one exit without mailing.
+    - cron: "40 21 * * 0-4"   # 21:40 UTC Sun-Thu = 05:40 Taipei / 06:40 Japan, Mon-Fri
+    - cron: "10 22 * * 0-4"   # 06:10 Taipei / 07:10 Japan (backup)
+    - cron: "40 22 * * 0-4"   # 06:40 Taipei / 07:40 Japan (backup)
+    - cron: "20 23 * * 0-4"   # 07:20 Taipei / 08:20 Japan (last backup, still well before the 09:00 open)
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "今天已經寄過也再寄一次"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write              # to commit data/morning_sent.txt
+
+concurrency:
+  group: morning-alert
+  cancel-in-progress: false
 
 jobs:
   alert:
@@ -15,9 +32,15 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: python morning_alert.py
+      - run: python morning_alert.py ${{ inputs.force && '--force' || '' }}
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
           WATCH_CODES: ${{ vars.WATCH_CODES || '2327,4909' }}
+      - name: Remember that today's alert was sent
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/morning_sent.txt 2>/dev/null || true
+          git diff --cached --quiet || (git commit -m "morning alert sent $(TZ=Asia/Taipei date +%F)" && git pull --rebase && git push)

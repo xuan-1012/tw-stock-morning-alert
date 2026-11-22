@@ -198,12 +198,26 @@ def send(subject, body):
     raise SystemExit(f"寄信失敗：{last}（多半是密碼不正確，或 Google 擋下新地點登入）")
 
 
+SENT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "morning_sent.txt")
+# committed by the workflow; the schedule fires several times a morning (GitHub delays or skips some),
+# so every run after the first successful one stops here
+
+
 if __name__ == "__main__":
+    dry = "--dry-run" in sys.argv
+    today = datetime.now(TPE).strftime("%Y-%m-%d")
+    if not dry and "--force" not in sys.argv and os.path.exists(SENT):
+        with open(SENT, encoding="utf-8") as f:
+            if f.read().strip() == today:
+                print(f"{today} 的開盤前提示已經寄過，不重複寄")
+                sys.exit(0)
     subject, body = build()
     if subject is None:
         print(body)
         sys.exit(0)
     print(subject + "\n\n" + body)
-    if "--dry-run" not in sys.argv:
+    if not dry:
         send(subject, body)
+        with open(SENT, "w", encoding="utf-8") as f:
+            f.write(today)
         print("\n已寄出")
