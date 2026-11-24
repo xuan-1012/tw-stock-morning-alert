@@ -161,6 +161,17 @@
 "probe",
 "trump",
 "vice"
+],
+[
+"ceo",
+"epic",
+"falls",
+"huang",
+"jensen",
+"nvidia",
+"rally",
+"return",
+"stock"
 ]
 ],
 "themes": [
@@ -195,6 +206,10 @@
 "fed",
 "probe",
 "trump"
+],
+[
+"jensen",
+"nvidia"
 ]
 ]
 }
