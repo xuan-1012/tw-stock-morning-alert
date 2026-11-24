@@ -128,6 +128,8 @@ def build():
             prev_close = float(prev_close[prev_close.close > 0].close.iloc[-1])
             mid = m["a"] + m["b"] * last.night_pct
             lo, hi = mid + m["lo"], mid + m["hi"]
+            if code != "TAIEX":                           # a stock cannot open beyond its ±10% price limit
+                mid, lo, hi = (max(-10.0, min(10.0, v)) for v in (mid, lo, hi))
             fmt = (lambda v: f"{v:,.0f}") if code == "TAIEX" else (lambda v: f"{v:,.2f}")
             lines.append(f"  {name}：昨收 {fmt(prev_close)} → 開盤約 {fmt(prev_close * (1 + mid / 100))}（{mid:+.2f}%），"
                          f"80% 範圍 {fmt(prev_close * (1 + lo / 100))}～{fmt(prev_close * (1 + hi / 100))}")
