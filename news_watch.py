@@ -20,6 +20,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
@@ -38,11 +39,16 @@ ACTION = ["宣布", "announce", "暴跌", "plunge", "崩", "crash", "重挫", "t
           "跌破", "突破", "創新高", "創新低", "大關", "record high", "加徵", "課徵", "預告", "鬆綁", "撤銷", "急撤",
           "威脅", "threat", "impose", "回歸", "辭職", "resign", "破產", "bankrupt", "駭客", "hack", "開戰", "war ", "停火", "ceasefire",
           "地震", "earthquake", "熔斷", "收購", "acquire", "財報", "earnings", "調查", "probe", "下修", "上修",
-          "guidance", "開除", "fired", "急殺", "閃崩", "緊急", "emergency", "簽署", "signs", "行政命令", "executive order"]
+          "guidance", "開除", "fired", "急殺", "閃崩", "緊急", "emergency", "簽署", "signs", "行政命令", "executive order",
+          # 個股常見的重大消息（觀察名單的股票特別需要）
+          "營收", "獲利", "eps", "接單", "訂單", "大單", "減資", "增資", "處置", "注意股", "合併", "下市", "股利",
+          "併購", "停牌", "暫停交易", "董事長", "罰"]
 NOISE = ["基金", "法說", "專欄", "理財", "盤前分析", "盤後分析", "影音", "直播", "推薦", "飆股", "揭", "如何", "怎麼",
          "？", "?", "懶人包", "一文", "解析", "觀點", "教你", "必看", "存股", "配息", "抽籤", "優惠", "opinion", "analysis",
          "how to", "what to know", "explained", "下一波", "主流股出列", "這檔", "這些", "學堂", "鎖定", "prediction",
-         "scandal", "could", "can still", "here's", "掃描"]
+         "scandal", "could", "can still", "here's", "掃描",
+         # 論壇、網友、八卦文：有提到股票，但不是會影響股價的消息
+         "爆料同學會", "熱門話題", "網友", "網笑", "網曝", "朋友", "韭菜", "崩潰", "吵架", "仇人", "心軟", "全砍", "爛死"]
 URGENT = ["即時", "快訊", "突發", "驚爆", "breaking", "just in"]
 MAGNITUDE = re.compile(r"\d+(\.\d+)?\s*(%|％|點|萬美元|美元大關|倍)")
 STOP = {"the", "and", "for", "with", "from", "that", "this", "after", "over", "into", "its", "are", "was", "has", "will"}
@@ -51,6 +57,21 @@ QUERIES = [("輝達 OR 黃仁勳 OR 台積電 OR 美光", "zh"), ("川普 OR 關
            ("Trump tariff OR Fed OR Powell", "en"), ("bitcoin OR crypto", "en")]
 WINDOW_H = 3               # 只看最近 3 小時發布的新聞
 SEND_SCORE = 6
+WATCH = [c.strip() for c in os.environ.get("WATCH_CODES", "2327,4909").split(",") if c.strip()]
+
+
+def watch_names():
+    """觀察名單 {代號: 名稱}。用 FinMind 的股票清單（標準函式庫就能讀），失敗就只用代號。"""
+    try:
+        d = get_json("https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockInfo", 60)
+        m = {x["stock_id"]: x["stock_name"].rstrip("*") for x in d.get("data", [])}
+        return {c: m.get(c, c) for c in WATCH}
+    except Exception as e:                             # noqa: BLE001
+        print("觀察名單名稱失敗：", e)
+        return {c: c for c in WATCH}
+
+
+MINE = watch_names()       # 你的觀察股：標題提到就 +4，並另外搜尋它們的新聞
 
 
 # ---------------------------------------------------------------- 價格
@@ -103,8 +124,11 @@ def news(now, hours=WINDOW_H):
     except Exception as e:                             # noqa: BLE001
         print("鉅亨網失敗：", e)
     days = max(1, -(-hours // 24))
-    for q, lang in QUERIES:
+    mine_q = " OR ".join(f'"{n}"' for n in MINE.values() if n and not n.isdigit())
+    for i, (q, lang) in enumerate(QUERIES + ([(mine_q, "zh")] if mine_q else [])):
         loc = {"hl": "zh-TW", "gl": "TW", "ceid": "TW:zh-Hant"} if lang == "zh" else {"hl": "en-US", "gl": "US", "ceid": "US:en"}
+        if i:
+            time.sleep(1.5)                            # Google 查太快會回 429（太多請求）
         try:
             url = "https://news.google.com/rss/search?" + urllib.parse.urlencode({"q": f"{q} when:{days}d", **loc})
             with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as r:
@@ -157,10 +181,13 @@ def stories(items, price_moved=False):
         first = c["items"][0]
         text = " ".join(x[2] for x in c["items"])
         ent, act, noise = has(ENTITY, text), has(ACTION, text), has(NOISE, first[2])
+        mine = [f"{c_} {n}" for c_, n in MINE.items()
+                if (n and not n.isdigit() and n in text) or re.search(rf"(?<!\d){c_}(?!\d)", text)]
         score = ((3 if len(ent) >= 2 else 2) if ent else 0) + (3 if act else 0) \
             + (1 if MAGNITUDE.search(text) else 0) + (1 if has(URGENT, text) else 0) \
-            + min(3, len(c["sources"]) - 1) + (2 if price_moved and ent else 0) - (4 if noise else 0)
-        out.append({"score": score, "time": first[1], "latest": c["items"][-1][1], "title": first[2],
+            + min(3, len(c["sources"]) - 1) + (2 if price_moved and ent else 0) - (4 if noise else 0) \
+            + (4 if mine else 0)
+        out.append({"score": score, "time": first[1], "latest": c["items"][-1][1], "title": first[2], "mine": mine,
                     "link": first[3], "source": first[4], "n": len(c["sources"]), "g": c["g"],
                     "kw": sorted({w.strip() for w in ent + act}),
                     "why": "、".join(dict.fromkeys(w.strip() for w in ent[:2] + act[:2]))})
@@ -236,7 +263,7 @@ def main(dry, show_all=False):
     if hot:
         lines.append("【重要新聞】")
         for s in hot[:5]:
-            lines.append(f"  ● {s['time']:%H:%M} {s['title']}")
+            lines.append(f"  ● {s['time']:%H:%M} {'【你的觀察股 ' + '、'.join(s['mine']) + '】' if s['mine'] else ''}{s['title']}")
             lines.append(f"    {s['source']}" + (f"，共 {s['n']} 家媒體報導" if s["n"] > 1 else "")
                          + (f"｜{s['why']}" if s["why"] else ""))
             if s["link"].startswith("https://news.cnyes.com"):
