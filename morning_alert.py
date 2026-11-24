@@ -155,6 +155,17 @@ def build():
                          f"（方向{'正確' if np.sign(est) == np.sign(g.gap.iloc[-1]) else '錯誤'}）")
     except Exception:
         pass
+    # overnight headlines: the estimate above only sees prices, so show what happened since yesterday's close
+    try:
+        from news_watch import important, news
+        hours = 66 if now.weekday() == 0 else 18          # Monday: the whole weekend
+        items = news(now, hours)
+        top = [n for n in items if important(n[2])][:6] or items[:5]
+        if top:
+            lines += ["", "【昨晚重點新聞】（開盤估計只看價格，這裡補上新聞面）"]
+            lines += [f"  ● {t:%m/%d %H:%M} {title}" for _, t, title, _ in top]
+    except Exception as e:                                # noqa: BLE001 — news is a bonus, never block the alert
+        print("新聞抓取失敗：", e)
     lines += ["", "提醒：這是根據夜盤估的開盤區間，大約 2 成會落在範圍外；收盤方向無法可靠預測。不是投資建議。",
               "（由 GitHub Actions 在雲端自動產生，你的電腦關機也會寄出）"]
     return f"【開盤前提示】{today} 加權指數夜盤 {last.night_pct:+.2f}%", "\n".join(lines)
