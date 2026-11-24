@@ -8,26 +8,17 @@ Model (refit every run on the last ~2 years, so it never goes stale):
 Secrets (GitHub repository settings -> Secrets): GMAIL_USER, GMAIL_APP_PASSWORD, MAIL_TO
 Local test: python morning_alert.py --dry-run
 """
-import json
 import os
-import smtplib
-import ssl
 import sys
 import urllib.request
-from datetime import datetime, timedelta, timezone
-from email.mime.text import MIMEText
+from datetime import datetime, timedelta
 
 import numpy as np
 import pandas as pd
 
-TPE = timezone(timedelta(hours=8))
+from notify import TPE, get_json, send  # send/get_json are also imported from here by evening_report
+
 WATCH = [c for c in os.environ.get("WATCH_CODES", "2327,4909").split(",") if c]
-UA = {"User-Agent": "Mozilla/5.0"}
-
-
-def get_json(url, timeout=60):
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
-        return json.loads(r.read().decode("utf-8"))
 
 
 def finmind(dataset, data_id, start):
@@ -157,13 +148,14 @@ def build():
         pass
     # overnight headlines: the estimate above only sees prices, so show what happened since yesterday's close
     try:
-        from news_watch import important, news
+        from news_watch import top_stories
         hours = 66 if now.weekday() == 0 else 18          # Monday: the whole weekend
-        items = news(now, hours)
-        top = [n for n in items if important(n[2])][:6] or items[:5]
+        top = top_stories(now, hours, 6)                  # scored the same way as the night alerts
         if top:
-            lines += ["", "【昨晚重點新聞】（開盤估計只看價格，這裡補上新聞面）"]
-            lines += [f"  ● {t:%m/%d %H:%M} {title}" for _, t, title, _ in top]
+            lines += ["", "【昨晚重點新聞】（開盤估計只看價格，這裡補上新聞面；依重要性排序）"]
+            lines += [f"  ● {s['time']:%m/%d %H:%M} {s['title']}（{s['source']}）" for s in top]
+        if top and top[0]["score"] >= 8:
+            lines.append("  ⚠ 昨晚有重大消息，開盤可能偏離上面的估計範圍")
     except Exception as e:                                # noqa: BLE001 — news is a bonus, never block the alert
         print("新聞抓取失敗：", e)
     lines += ["", "提醒：這是根據夜盤估的開盤區間，大約 2 成會落在範圍外；收盤方向無法可靠預測。不是投資建議。",
@@ -171,42 +163,8 @@ def build():
     return f"【開盤前提示】{today} 加權指數夜盤 {last.night_pct:+.2f}%", "\n".join(lines)
 
 
-def check_secrets(user, pw, to):
-    """Print only the SHAPE of the secrets (never their values) so a typo can be spotted in the log."""
-    clean = "".join(pw.split())
-    print("secret check:",
-          f"GMAIL_USER has @gmail.com={user.strip().lower().endswith('@gmail.com')}, extra spaces={user != user.strip()};",
-          f"GMAIL_APP_PASSWORD length={len(clean)} (should be 16), only a-z={clean.isascii() and clean.isalpha() and clean.islower()};",
-          f"MAIL_TO has @={'@' in to}")
-    return user.strip(), clean, to.strip()
 
 
-def send(subject, body):
-    user, pw, to = check_secrets(os.environ["GMAIL_USER"], os.environ["GMAIL_APP_PASSWORD"], os.environ["MAIL_TO"])
-    msg = MIMEText(body, "plain", "utf-8")
-    msg["Subject"], msg["From"], msg["To"] = subject, user, to
-    last = None
-    for attempt, port in enumerate((587, 465, 587)):
-        try:
-            if port == 465:
-                srv = smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30, context=ssl.create_default_context())
-            else:
-                srv = smtplib.SMTP("smtp.gmail.com", 587, timeout=30)
-                srv.ehlo()
-                srv.starttls(context=ssl.create_default_context())
-                srv.ehlo()
-            with srv:
-                srv.login(user, pw)
-                srv.sendmail(user, [to], msg.as_string())
-            return
-        except smtplib.SMTPAuthenticationError as e:
-            raise SystemExit(f"Gmail 拒絕登入（{e.smtp_code}）：GMAIL_USER 或 GMAIL_APP_PASSWORD 不正確") from e
-        except (smtplib.SMTPServerDisconnected, OSError) as e:
-            last = e
-            print(f"寄信第 {attempt + 1} 次失敗（port {port}）：{e}")
-            import time
-            time.sleep(5)
-    raise SystemExit(f"寄信失敗：{last}（多半是密碼不正確，或 Google 擋下新地點登入）")
 
 
 SENT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "morning_sent.txt")

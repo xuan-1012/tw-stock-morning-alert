@@ -2,12 +2,9 @@ name: 收盤分析
 
 on:
   schedule:
-    # GitHub often starts scheduled runs late and sometimes skips them, so fire several times;
-    # data/last_sent.txt makes every run after the first successful one exit without mailing or re-trading.
-    - cron: "10 7 * * 1-5"    # 07:10 UTC Mon-Fri = 15:10 Taipei / 16:10 Japan (after the 14:30 fixed-price session; retries if TPEx is late)
-    - cron: "50 7 * * 1-5"    # 15:50 Taipei / 16:50 Japan (backup)
-    - cron: "40 8 * * 1-5"    # 16:40 Taipei / 17:40 Japan (backup)
-    - cron: "0 10 * * 1-5"    # 18:00 Taipei / 19:00 Japan (last backup)
+    # The punctual triggers come from cron-job.org (16:10 and 16:50 Japan time). GitHub's own cron is often hours
+    # late, so it is only a last safety net; data/last_sent.txt stops a second mail or a second S2 trade.
+    - cron: "0 10 * * 1-5"    # 18:00 Taipei / 19:00 Japan, Mon-Fri
   workflow_dispatch:
     inputs:
       test_args:
