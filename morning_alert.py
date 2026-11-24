@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 import numpy as np
 import pandas as pd
 
-from notify import TPE, get_json, send  # send/get_json are also imported from here by evening_report
+from notify import TPE, UA, get_json, send  # send/get_json are also imported from here by evening_report
 
 WATCH = [c for c in os.environ.get("WATCH_CODES", "2327,4909").split(",") if c]
 
@@ -102,24 +102,35 @@ def intraday(code, start, gap_est):
             "close_high": float((clv[near] >= 0.8).mean()), "close_low": float((clv[near] <= 0.2).mean())}
 
 
+def live_night():
+    """Last night's TX front-month session from TAIFEX's quote page: (night close, day-session reference price).
+    After 05:00 Taipei the after-hours session has ended, so the last price is the night close."""
+    req = urllib.request.Request("https://mis.taifex.com.tw/futures/api/getQuoteList", headers={**UA, "Content-Type": "application/json"},
+                                 data=json.dumps({"MarketType": "1", "SymbolType": "F", "KindID": "1", "CID": "TXF",
+                                                  "ExpireMonth": "", "RowSize": "全部", "PageNo": "", "SortColumn": "",
+                                                  "AscDesc": "A"}).encode())
+    with urllib.request.urlopen(req, timeout=30) as r:
+        q = json.loads(r.read().decode("utf-8"))["RtData"]["QuoteList"]
+    for x in q:
+        if x.get("DispCName", "").startswith("臺指期") and x.get("CLastPrice") and x.get("CRefPrice"):
+            return float(x["CLastPrice"]), float(x["CRefPrice"])
+    raise ValueError("期交所沒有台指期報價")
+
+
 def us_closes():
-    """Last two daily closes: FinMind USStockPrice first, Yahoo chart API as fallback."""
+    """Last two daily closes with the session date (US Eastern). Yahoo first: it has last night's close right after
+    the US market shuts; FinMind often still shows the session before at 06:40 Taipei."""
     out = {}
-    start = (datetime.now(TPE) - timedelta(days=10)).strftime("%Y-%m-%d")
-    for sym, name in (("^GSPC", "標普500"), ("^IXIC", "那斯達克"), ("^SOX", "費城半導體"), ("TSM", "台積電ADR"), ("NVDA", "輝達")):
+    for sym, name in (("^GSPC", "標普500"), ("^IXIC", "那斯達克"), ("^SOX", "費城半導體"), ("TSM", "台積電ADR"),
+                      ("NVDA", "輝達"), ("MU", "美光")):
         out[name] = None
         try:
-            x = finmind("USStockPrice", urllib.request.quote(sym), start)
-            x = x[x.Close > 0].tail(2)
-            if len(x) == 2:
-                out[name] = (x.date.iloc[-1], x.Close.iloc[-1], (x.Close.iloc[-1] / x.Close.iloc[-2] - 1) * 100)
-                continue
-        except Exception:
-            pass
-        try:
             c = get_json(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.request.quote(sym)}?range=5d&interval=1d")
-            cl = [v for v in c["chart"]["result"][0]["indicators"]["quote"][0]["close"] if v]
-            out[name] = ("", cl[-1], (cl[-1] / cl[-2] - 1) * 100)
+            r = c["chart"]["result"][0]
+            pts = [(t, v) for t, v in zip(r["timestamp"], r["indicators"]["quote"][0]["close"]) if v]
+            (_, p0), (t1, p1) = pts[-2], pts[-1]
+            day = (datetime.utcfromtimestamp(t1) - timedelta(hours=5)).strftime("%Y-%m-%d")
+            out[name] = (day, p1, (p1 / p0 - 1) * 100)
         except Exception:
             pass
     return out
@@ -198,13 +209,23 @@ def build():
         return None, f"{today} 台股休市，不寄信"
     start = (now - timedelta(days=800)).strftime("%Y-%m-%d")
     night = night_series(start)
-    if night.empty or night.index[-1] < (now - timedelta(days=4)).strftime("%Y-%m-%d"):
-        return None, "夜盤資料尚未更新，不寄信"
-    last = night.iloc[-1]
+    if not night.empty and night.index[-1] == today:
+        last, src = night.iloc[-1], "FinMind"
+    else:
+        # FinMind usually posts last night's session only after 07:00-08:00. Never fall back to an older night
+        # (2026-11-25: the alert used the previous night's +8.89% and forecast limit-ups on a down morning).
+        try:
+            px, ref = live_night()
+            last, src = pd.Series({"night_pct": (px / ref - 1) * 100, "night_close": px, "day_close": ref}), "期交所即時行情"
+        except Exception as e:                            # noqa: BLE001
+            return None, f"昨晚的夜盤資料還拿不到（{e}），不寄信；下一個備援時間會再試"
     lines = [f"開盤前提示｜{today}（{'一二三四五'[now.weekday()]}）", ""]
-    lines.append(f"【台指期夜盤】收 {last.night_close:,.0f}，相對日盤收盤 {last.day_close:,.0f}：{last.night_pct:+.2f}%")
+    lines.append(f"【台指期夜盤】昨晚收 {last.night_close:,.0f}，相對日盤 {last.day_close:,.0f}：{last.night_pct:+.2f}%（{src}）")
     us = us_closes()
     lines.append("【美股收盤】" + "；".join(f"{k} {v[2]:+.2f}%" for k, v in us.items() if v) if any(us.values()) else "【美股收盤】資料暫缺")
+    us_dates = sorted({v[0] for v in us.values() if v and v[0]})
+    if us_dates:
+        lines.append(f"     （美股收盤日：美東 {us_dates[-1]}）")
     lines.append("")
     lines.append("【今天開盤估計】")
     nm = names(WATCH)
@@ -293,6 +314,9 @@ if __name__ == "__main__":
     if subject is None:
         print(body)
         sys.exit(0)
+    if "--force" in sys.argv:                             # a manual resend: say so, so the reader knows which one counts
+        subject = "【更正重寄】" + subject
+        body = "（這封取代今天稍早的開盤前提示，以這封為準）\n\n" + body
     print(subject + "\n\n" + body)
     if not dry:
         send(subject, body)

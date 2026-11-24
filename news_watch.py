@@ -204,7 +204,7 @@ def stock_news(now, hours):
     """給開盤前提示用：每檔觀察股這段期間的新聞，以及偏多/偏空（只數字眼，沒有拿來改價格預測）。"""
     out = {c: {"stories": [], "pos": 0, "neg": 0} for c in MINE}
     for s in stories(news(now, hours)):
-        if not s["mine"] or s["score"] < 4:            # 提到觀察股本身就 +4；論壇八卦會被扣分而低於 4
+        if not s["mine"] or s["score"] < 4 or has(NOISE, s["title"]):   # 論壇、網友貼文不算消息面
             continue
         for tag in s["mine"]:
             c = tag.split()[0]
