@@ -8,6 +8,7 @@ Model (refit every run on the last ~2 years, so it never goes stale):
 Secrets (GitHub repository settings -> Secrets): GMAIL_USER, GMAIL_APP_PASSWORD, MAIL_TO
 Local test: python morning_alert.py --dry-run
 """
+import json
 import os
 import sys
 import urllib.request
@@ -71,6 +72,36 @@ def fit(night, g):
     return {"a": a, "b": b, "lo": np.percentile(res, 10), "hi": np.percentile(res, 90), "hit": hit, "n": len(j)}
 
 
+def intraday(code, start, gap_est):
+    """How the day usually unfolds after an opening gap like today's estimate, from this stock's own last 2 years.
+
+    Takes the 80 past days whose opening gap was closest to `gap_est`, measures high/low/close relative to the open,
+    and scales the high/low moves by recent volatility (20-day average range vs the 2-year average). Returns
+    percentiles in % (high/low relative to the open; close relative to the previous close) and a few probabilities.
+    """
+    d = finmind("TaiwanStockPrice", code, start)
+    d = d[(d.close > 0) & (d.open > 0)].set_index("date").sort_index()
+    d["prev"] = d.close.shift(1)
+    d = d.dropna()
+    d = d[d.index >= (datetime.now(TPE) - timedelta(days=730)).strftime("%Y-%m-%d")]
+    gap = (d.open / d.prev - 1) * 100
+    hi = (d["max"] / d.open - 1) * 100
+    lo = (d["min"] / d.open - 1) * 100
+    cp = (d.close / d.prev - 1) * 100
+    rng = (d["max"] - d["min"]).replace(0, np.nan)
+    clv = ((d.close - d["min"]) / rng).fillna(0.5)                  # 0 = closed at the day's low, 1 = at the high
+    near = (gap - gap_est).abs().sort_values().index[:80]
+    day_rng = (d["max"] - d["min"]) / d.prev * 100
+    vol = float(np.clip(day_rng.tail(20).mean() / day_rng.mean(), 0.7, 2.0))
+    return {"n": len(near), "vol": vol,
+            "hi50": float(np.percentile(hi[near], 50)) * vol, "hi80": float(np.percentile(hi[near], 80)) * vol,
+            "lo50": float(np.percentile(lo[near], 50)) * vol, "lo20": float(np.percentile(lo[near], 20)) * vol,
+            "c10": float(np.percentile(cp[near], 10)), "c50": float(np.percentile(cp[near], 50)),
+            "c90": float(np.percentile(cp[near], 90)),
+            "up_vs_prev": float((cp[near] > 0).mean()), "up_vs_open": float((d.close[near] > d.open[near]).mean()),
+            "close_high": float((clv[near] >= 0.8).mean()), "close_low": float((clv[near] <= 0.2).mean())}
+
+
 def us_closes():
     """Last two daily closes: FinMind USStockPrice first, Yahoo chart API as fallback."""
     out = {}
@@ -103,6 +134,63 @@ def names(codes):
         return {c: c for c in codes}
 
 
+PRED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "morning_pred.json")   # read by the evening report
+
+
+def tick(price, code=""):
+    """TWSE/TPEx tick size (ETFs 00xx: 0.01 below 50, else 0.05)."""
+    if code.startswith("00"):
+        return 0.01 if price < 50 else 0.05
+    for lim, t in ((10, 0.01), (50, 0.05), (100, 0.1), (500, 0.5), (1000, 1.0)):
+        if price < lim:
+            return t
+    return 5.0
+
+
+def limits(prev, code=""):
+    """(limit-up, limit-down): ±10% rounded inward to the tick, the way the exchange sets them."""
+    up, dn = prev * 1.1, prev * 0.9
+    tu, td = tick(up, code), tick(dn, code)
+    return round(np.floor(up / tu + 1e-9) * tu, 2), round(np.ceil(dn / td - 1e-9) * td, 2)
+
+
+def day_lines(code, start, prev, gap_mid, preds, news):
+    """Lines for one stock: intraday high/low, close range, where it tends to close, and the news side."""
+    out = []
+    try:
+        s = intraday(code, start, gap_mid)
+        cap_hi, cap_lo = limits(prev, code)                         # ±10% price limits, on the tick
+        op = min(cap_hi, max(cap_lo, prev * (1 + gap_mid / 100)))
+        px = lambda pct_from_open: min(cap_hi, max(cap_lo, op * (1 + pct_from_open / 100)))
+        cl = lambda pct_from_prev: min(cap_hi, max(cap_lo, prev * (1 + pct_from_prev / 100)))
+        h50, h80, l50, l20 = px(s["hi50"]), px(s["hi80"]), px(s["lo50"]), px(s["lo20"])
+        c10, c50, c90 = cl(s["c10"]), cl(s["c50"]), cl(s["c90"])
+        f = lambda v: f"{v:,.2f}"
+        out.append(f"     盤中最高：一半機率會到 {f(h50)}，8 成機率不超過 {f(h80)}"
+                   + ("（已是漲停價）" if h80 >= cap_hi * 0.999 else ""))
+        out.append(f"     盤中最低：一半機率會跌到 {f(l50)}，2 成機率跌破 {f(l20)}"
+                   + ("（已是跌停價）" if l20 <= cap_lo * 1.001 else ""))
+        out.append(f"     收盤：中間值 {f(c50)}（{(c50 / prev - 1) * 100:+.1f}%），8 成範圍 {f(c10)}～{f(c90)}；"
+                   f"收紅（高於昨收）機率 {s['up_vs_prev'] * 100:.0f}%")
+        out.append(f"     尾盤：收在當天高檔的機率 {s['close_high'] * 100:.0f}%、收在低檔 {s['close_low'] * 100:.0f}%；"
+                   f"收盤高於開盤的機率 {s['up_vs_open'] * 100:.0f}%")
+        note = "最近波動比平常大" if s["vol"] > 1.2 else "最近波動比平常小" if s["vol"] < 0.85 else ""
+        out.append(f"     （依過去 2 年開盤情況最接近的 {s['n']} 天統計{'，' + note + '，高低範圍已放大' if s['vol'] > 1.2 else '，' + note if note else ''}）")
+        preds["stocks"][code] = {"prev": prev, "open": round(op, 2), "hi50": round(h50, 2), "hi80": round(h80, 2),
+                                 "lo50": round(l50, 2), "lo20": round(l20, 2), "c10": round(c10, 2),
+                                 "c50": round(c50, 2), "c90": round(c90, 2)}
+    except Exception as e:                                # noqa: BLE001
+        out.append(f"     盤中範圍：無法估計（{e}）")
+    if news is not None:
+        if news["stories"]:
+            tilt = "偏多" if news["pos"] > news["neg"] else "偏空" if news["neg"] > news["pos"] else "中性"
+            out.append(f"     消息面：{tilt}（偏多字眼 {news['pos']}、偏空字眼 {news['neg']}）")
+            out += [f"       ・{st['title'][:60]}（{st['source']}）" for st in news["stories"]]
+        else:
+            out.append("     消息面：昨晚到今早沒有重要新聞")
+    return out
+
+
 def build():
     now = datetime.now(TPE)
     today = now.strftime("%Y-%m-%d")
@@ -118,8 +206,15 @@ def build():
     us = us_closes()
     lines.append("【美股收盤】" + "；".join(f"{k} {v[2]:+.2f}%" for k, v in us.items() if v) if any(us.values()) else "【美股收盤】資料暫缺")
     lines.append("")
-    lines.append("【今天開盤估計】（只估開盤，不猜收盤）")
+    lines.append("【今天開盤估計】")
     nm = names(WATCH)
+    try:
+        from news_watch import stock_news
+        snews = stock_news(now, 66 if now.weekday() == 0 else 18)
+    except Exception as e:                                # noqa: BLE001 — news is a bonus
+        print("個股新聞失敗：", e)
+        snews = {}
+    preds = {"date": today, "stocks": {}}
     for code, name in [("TAIEX", "加權指數")] + [(c, f"{c} {nm[c]}") for c in WATCH]:
         try:
             g = gaps(code, start)
@@ -131,9 +226,14 @@ def build():
             if code != "TAIEX":                           # a stock cannot open beyond its ±10% price limit
                 mid, lo, hi = (max(-10.0, min(10.0, v)) for v in (mid, lo, hi))
             fmt = (lambda v: f"{v:,.0f}") if code == "TAIEX" else (lambda v: f"{v:,.2f}")
-            lines.append(f"  {name}：昨收 {fmt(prev_close)} → 開盤約 {fmt(prev_close * (1 + mid / 100))}（{mid:+.2f}%），"
-                         f"80% 範圍 {fmt(prev_close * (1 + lo / 100))}～{fmt(prev_close * (1 + hi / 100))}")
+            lu, ld = limits(prev_close, code) if code != "TAIEX" else (float("inf"), 0.0)
+            at = lambda pct: min(lu, max(ld, prev_close * (1 + pct / 100)))
+            tag = "（漲停價）" if at(mid) >= lu else "（跌停價）" if at(mid) <= ld else ""
+            lines.append(f"  {name}：昨收 {fmt(prev_close)} → 開盤約 {fmt(at(mid))}{tag}（{mid:+.2f}%），"
+                         f"80% 範圍 {fmt(at(lo))}～{fmt(at(hi))}")
             lines.append(f"     過去 2 年用這個方法猜開盤方向的準確度：{m['hit'] * 100:.0f}%（{m['n']} 天）")
+            if code != "TAIEX":
+                lines += day_lines(code, start, prev_close, mid, preds, snews.get(code))
         except Exception as e:
             lines.append(f"  {name}：無法估計（{e}）")
     # how did yesterday's estimate do?
@@ -160,8 +260,15 @@ def build():
             lines.append("  ⚠ 昨晚有重大消息，開盤可能偏離上面的估計範圍")
     except Exception as e:                                # noqa: BLE001 — news is a bonus, never block the alert
         print("新聞抓取失敗：", e)
-    lines += ["", "提醒：這是根據夜盤估的開盤區間，大約 2 成會落在範圍外；收盤方向無法可靠預測。不是投資建議。",
+    lines += ["", "提醒：開盤估計根據夜盤；最高、最低、收盤、尾盤是「過去 2 年開盤情況相似的日子」的統計範圍，",
+              "   不是保證，大約 2 成會落在範圍外。消息面只列出新聞與偏多偏空的字眼，沒有拿來調整數字。",
+              "   今晚的收盤分析會對答案，累積久了就看得出哪些範圍可信。不是投資建議。",
               "（由 GitHub Actions 在雲端自動產生，你的電腦關機也會寄出）"]
+    try:
+        with open(PRED, "w", encoding="utf-8") as f:
+            json.dump(preds, f, ensure_ascii=False, indent=1)
+    except OSError as e:
+        print("預測沒存到：", e)
     return f"【開盤前提示】{today} 加權指數夜盤 {last.night_pct:+.2f}%", "\n".join(lines)
 
 

@@ -10,6 +10,7 @@ Local test: python evening_report.py --dry-run
 """
 import csv
 import io
+import json
 import math
 import os
 import sys
@@ -315,6 +316,29 @@ def build(dry=False):
                          f"{'在' if inr else '不在'} 80% 範圍內）")
     except Exception as ex:
         L.append(f"  （開盤對答案略過：{ex}）")
+
+    # 6) this morning's intraday ranges (high / low / close) vs what happened
+    try:
+        with open(HERE / "data" / "morning_pred.json", encoding="utf-8") as f:
+            pred = json.load(f)
+        if pred.get("date") == today and pred.get("stocks"):
+            L.append("")
+            L.append("【今天早上的盤中預測 vs 實際】（最高、最低、收盤）")
+            for code, p in pred["stocks"].items():
+                b = bars.get(code) or []
+                if not b or b[-1]["time"] != today:
+                    continue
+                hi, lo, cl = b[-1]["high"], b[-1]["low"], b[-1]["close"]
+                ok_hi = "有" if hi >= p["hi50"] else "沒有"
+                ok_lo = "有" if lo <= p["lo50"] else "沒有"
+                in_c = "在" if p["c10"] <= cl <= p["c90"] else "不在"
+                L.append(f"  {code} {nm.get(code, '')}：最高 {hi:g}（預測一半機率到 {p['hi50']:g}，{ok_hi}到）；"
+                         f"最低 {lo:g}（預測一半機率到 {p['lo50']:g}，{ok_lo}到）")
+                L.append(f"     收盤 {cl:g}（預測中間值 {p['c50']:g}，8 成範圍 {p['c10']:g}～{p['c90']:g}，{in_c}範圍內）")
+    except FileNotFoundError:
+        pass
+    except Exception as ex:                               # noqa: BLE001
+        L.append(f"  （盤中預測對答案略過：{ex}）")
 
     L += ["", "（由 GitHub Actions 在雲端自動產生，你的電腦關機也會寄出。數字來自證交所、櫃買中心、FinMind。不是投資建議。）"]
     return f"【收盤分析】{today} 加權 {(t_last / t_prev - 1) * 100:+.2f}%｜上漲 {up}／下跌 {down}", "\n".join(L)

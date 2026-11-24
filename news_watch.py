@@ -194,6 +194,27 @@ def stories(items, price_moved=False):
     return sorted(out, key=lambda s: (s["score"], s["latest"]), reverse=True)
 
 
+POS = ["漲停", "大漲", "創新高", "暴增", "倍增", "成長", "接單", "訂單", "大單", "上修", "調升", "利多", "強攻", "噴",
+       "亮燈", "買超", "擴產", "轉盈", "獲利", "旺"]
+NEG = ["跌停", "重挫", "大跌", "下修", "調降", "虧損", "利空", "賣超", "處置", "注意股", "減資", "衰退", "示警", "砍",
+       "出清", "崩", "下殺", "翻黑", "疲弱", "降評"]
+
+
+def stock_news(now, hours):
+    """給開盤前提示用：每檔觀察股這段期間的新聞，以及偏多/偏空（只數字眼，沒有拿來改價格預測）。"""
+    out = {c: {"stories": [], "pos": 0, "neg": 0} for c in MINE}
+    for s in stories(news(now, hours)):
+        if not s["mine"] or s["score"] < 4:            # 提到觀察股本身就 +4；論壇八卦會被扣分而低於 4
+            continue
+        for tag in s["mine"]:
+            c = tag.split()[0]
+            if c in out and len(out[c]["stories"]) < 3:
+                out[c]["stories"].append(s)
+                out[c]["pos"] += len(has(POS, s["title"]))
+                out[c]["neg"] += len(has(NEG, s["title"]))
+    return out
+
+
 def top_stories(now, hours, n=6):
     """給開盤前提示用：這段期間最重要的幾件事。"""
     return [s for s in stories(news(now, hours)) if s["score"] >= 3][:n]

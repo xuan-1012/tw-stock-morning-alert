@@ -39,5 +39,5 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/morning_sent.txt 2>/dev/null || true
+          git add data/morning_sent.txt data/morning_pred.json 2>/dev/null || true
           git diff --cached --quiet || (git commit -m "morning alert sent $(TZ=Asia/Taipei date +%F)" && git pull --rebase && git push)
