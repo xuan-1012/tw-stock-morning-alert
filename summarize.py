@@ -101,14 +101,54 @@ def _claude(stories, watch):
     return {"items": items, "overall": data.get("overall", "")}
 
 
+GH_MODEL = os.environ.get("GH_MODEL", "openai/gpt-4.1-mini")
+
+
+def _github_models(stories, watch):
+    """Free: GitHub Models, called with the workflow's own GITHUB_TOKEN (permission `models: read`).
+    No account, key or card needed. Daily free quota is far above our ~10-20 calls a day."""
+    import urllib.request
+    payload = {"觀察股": [f"{c} {n}" for c, n in watch.items()],
+               "新聞": [{"id": i, "標題": s["title"], "來源": s.get("source", ""), "時間": s["time"].strftime("%m/%d %H:%M"),
+                        "內文重點": s.get("summary") or []} for i, s in enumerate(stories)]}
+    body = {"model": GH_MODEL, "temperature": 0.2, "response_format": {"type": "json_object"},
+            "messages": [{"role": "system", "content": SYSTEM + "\n只回傳 JSON，格式：" + json.dumps(
+                {"items": [{"id": 0, "points": ["…"], "impact": "…", "direction": "偏多|偏空|中性"}], "overall": "…"},
+                ensure_ascii=False)},
+                         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]}
+    req = urllib.request.Request("https://models.github.ai/inference/chat/completions",
+                                 data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                                 headers={"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
+                                          "Content-Type": "application/json", "Accept": "application/vnd.github+json",
+                                          "X-GitHub-Api-Version": "2022-11-28"})
+    with urllib.request.urlopen(req, timeout=90) as r:
+        data = json.loads(json.loads(r.read().decode("utf-8"))["choices"][0]["message"]["content"])
+    base = _rules(stories, watch)["items"]
+    by_id = {}
+    for x in data.get("items", []):
+        try:
+            d = x.get("direction") if x.get("direction") in ("偏多", "偏空", "中性") else "中性"
+            by_id[int(x["id"])] = {"points": [str(p) for p in x.get("points", [])][:3], "impact": str(x.get("impact", "")),
+                                   "direction": d}
+        except (KeyError, ValueError, TypeError):
+            continue
+    return {"items": [by_id.get(i, base[i]) for i in range(len(stories))], "overall": str(data.get("overall", ""))}
+
+
 def explain(stories, watch):
+    """Claude if ANTHROPIC_API_KEY is set; otherwise the free GitHub Models (inside GitHub Actions); otherwise rules."""
     if not stories:
         return {"items": [], "overall": ""}
     if os.environ.get("ANTHROPIC_API_KEY"):
         try:
             return _claude(stories, watch)
         except Exception as e:                          # noqa: BLE001 — never block the mail
-            print("Claude 摘要失敗，改用規則版：", e)
+            print("Claude 摘要失敗：", e)
+    if os.environ.get("GITHUB_TOKEN") and os.environ.get("GITHUB_ACTIONS"):
+        try:
+            return _github_models(stories, watch)
+        except Exception as e:                          # noqa: BLE001
+            print("GitHub Models 摘要失敗，改用規則版：", e)
     return _rules(stories, watch)
 
 
@@ -130,3 +170,13 @@ def lines_for(stories, ex, link=True):
         if link and str(s.get("link", "")).startswith("https://news.cnyes.com"):
             out.append(f"     {s['link']}")
     return out
+
+
+if __name__ == "__main__":                              # cloud self-test: explain the current top stories, print only
+    from datetime import datetime
+    from news_watch import MINE, news, stories
+    from notify import TPE
+    sts = [s for s in stories(news(datetime.now(TPE), 12)) if s["score"] >= 6][:5]
+    ex = explain(sts, MINE)
+    print("整體：", ex["overall"])
+    print("\n".join(lines_for(sts, ex)))
