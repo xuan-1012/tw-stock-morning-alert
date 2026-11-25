@@ -1,0 +1,22 @@
+name: 測試新聞判讀
+
+# Manual check that the AI news key points / impact work (prints only, sends no mail).
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python summarize.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          WATCH_CODES: ${{ vars.WATCH_CODES || '2327,4909' }}

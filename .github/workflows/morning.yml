@@ -13,7 +13,6 @@ on:
         default: false
 
 permissions:
-  models: read                 # free GitHub Models: news key points + impact
   contents: write              # to commit data/morning_sent.txt
 
 concurrency:
@@ -35,7 +34,7 @@ jobs:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
-          GITHUB_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}     # free: news key points + impact
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # optional: news key points + impact by Claude
           WATCH_CODES: ${{ vars.WATCH_CODES || '2327,4909' }}
       - name: Remember that today's alert was sent

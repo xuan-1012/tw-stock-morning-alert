@@ -1,6 +1,6 @@
 """新聞 → 重點摘要 + 可能影響（大盤、你的觀察股）。
 
-有 GitHub Secret ANTHROPIC_API_KEY 時用 Claude 讀新聞寫摘要與影響判讀；沒有就用規則版：
+有 GitHub Secret GEMINI_API_KEY（免費）或 ANTHROPIC_API_KEY 時，由 AI 讀新聞寫重點與影響判讀；都沒有就用規則版：
 鉅亨網自帶的 3 點重點 + 依關鍵字對應的產業／大盤影響。兩種輸出格式一樣，寄信程式不用分辨。
 
   explain(stories, watch) -> {"items": [{"points": [...], "impact": "...", "direction": "偏多|偏空|中性"}, ...],
@@ -101,28 +101,39 @@ def _claude(stories, watch):
     return {"items": items, "overall": data.get("overall", "")}
 
 
-GH_MODEL = os.environ.get("GH_MODEL", "openai/gpt-4.1-mini")
+GEMINI_MODELS = [m for m in (os.environ.get("GEMINI_MODEL"), "gemini-2.5-flash", "gemini-flash-latest", "gemini-2.0-flash") if m]
 
 
-def _github_models(stories, watch):
-    """Free: GitHub Models, called with the workflow's own GITHUB_TOKEN (permission `models: read`).
-    No account, key or card needed. Daily free quota is far above our ~10-20 calls a day."""
+def _gemini(stories, watch):
+    """Free: Google Gemini API (key from aistudio.google.com, no card). The free daily quota is far above our
+    ~10-20 calls a day. Tries a few model names in case one is retired."""
+    import urllib.error
     import urllib.request
     payload = {"觀察股": [f"{c} {n}" for c, n in watch.items()],
                "新聞": [{"id": i, "標題": s["title"], "來源": s.get("source", ""), "時間": s["time"].strftime("%m/%d %H:%M"),
                         "內文重點": s.get("summary") or []} for i, s in enumerate(stories)]}
-    body = {"model": GH_MODEL, "temperature": 0.2, "response_format": {"type": "json_object"},
-            "messages": [{"role": "system", "content": SYSTEM + "\n只回傳 JSON，格式：" + json.dumps(
+    body = {"systemInstruction": {"parts": [{"text": SYSTEM + "\n只回傳 JSON，格式：" + json.dumps(
                 {"items": [{"id": 0, "points": ["…"], "impact": "…", "direction": "偏多|偏空|中性"}], "overall": "…"},
-                ensure_ascii=False)},
-                         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]}
-    req = urllib.request.Request("https://models.github.ai/inference/chat/completions",
-                                 data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-                                 headers={"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
-                                          "Content-Type": "application/json", "Accept": "application/vnd.github+json",
-                                          "X-GitHub-Api-Version": "2022-11-28"})
-    with urllib.request.urlopen(req, timeout=90) as r:
-        data = json.loads(json.loads(r.read().decode("utf-8"))["choices"][0]["message"]["content"])
+                ensure_ascii=False)}]},
+            "contents": [{"role": "user", "parts": [{"text": json.dumps(payload, ensure_ascii=False)}]}],
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}}
+    last = None
+    for model in GEMINI_MODELS:
+        req = urllib.request.Request(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"], "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=90) as r:
+                out = json.loads(r.read().decode("utf-8"))
+            data = json.loads(out["candidates"][0]["content"]["parts"][0]["text"])
+            break
+        except urllib.error.HTTPError as e:
+            last = f"{model}: HTTP {e.code}"
+            if e.code in (400, 401, 403):                 # bad key: other model names will not help
+                raise RuntimeError(last) from e
+    else:
+        raise RuntimeError(f"Gemini 都失敗（{last}）")
     base = _rules(stories, watch)["items"]
     by_id = {}
     for x in data.get("items", []):
@@ -136,7 +147,7 @@ def _github_models(stories, watch):
 
 
 def explain(stories, watch):
-    """Claude if ANTHROPIC_API_KEY is set; otherwise the free GitHub Models (inside GitHub Actions); otherwise rules."""
+    """Claude if ANTHROPIC_API_KEY is set; otherwise free Gemini if GEMINI_API_KEY is set; otherwise rules."""
     if not stories:
         return {"items": [], "overall": ""}
     if os.environ.get("ANTHROPIC_API_KEY"):
@@ -144,11 +155,11 @@ def explain(stories, watch):
             return _claude(stories, watch)
         except Exception as e:                          # noqa: BLE001 — never block the mail
             print("Claude 摘要失敗：", e)
-    if os.environ.get("GITHUB_TOKEN") and os.environ.get("GITHUB_ACTIONS"):
+    if os.environ.get("GEMINI_API_KEY"):
         try:
-            return _github_models(stories, watch)
+            return _gemini(stories, watch)
         except Exception as e:                          # noqa: BLE001
-            print("GitHub Models 摘要失敗，改用規則版：", e)
+            print("Gemini 摘要失敗，改用規則版：", e)
     return _rules(stories, watch)
 
 
