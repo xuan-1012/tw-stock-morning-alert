@@ -10,7 +10,6 @@ Local test: python evening_report.py --dry-run
 """
 import csv
 import io
-import json
 import math
 import os
 import sys
@@ -317,28 +316,45 @@ def build(dry=False):
     except Exception as ex:
         L.append(f"  （開盤對答案略過：{ex}）")
 
-    # 6) this morning's intraday ranges (high / low / close) vs what happened
+    # 6) this morning's predictions vs what happened, written back into the prediction database (data/pred_log.csv),
+    #    plus each stock's running record — the morning alert uses that record to correct the next prediction
     try:
-        with open(HERE / "data" / "morning_pred.json", encoding="utf-8") as f:
-            pred = json.load(f)
-        if pred.get("date") == today and pred.get("stocks"):
+        from morning_alert import read_log, write_log
+        rows = read_log()
+        todays = [r for r in rows if r["date"] == today]
+        if todays:
             L.append("")
-            L.append("【今天早上的盤中預測 vs 實際】（最高、最低、收盤）")
-            for code, p in pred["stocks"].items():
-                b = bars.get(code) or []
+            L.append("【今天早上的預測 vs 實際】")
+            for r in todays:
+                b = bars.get(r["code"]) or []
                 if not b or b[-1]["time"] != today:
                     continue
-                hi, lo, cl = b[-1]["high"], b[-1]["low"], b[-1]["close"]
-                ok_hi = "有" if hi >= p["hi50"] else "沒有"
-                ok_lo = "有" if lo <= p["lo50"] else "沒有"
-                in_c = "在" if p["c10"] <= cl <= p["c90"] else "不在"
-                L.append(f"  {code} {nm.get(code, '')}：最高 {hi:g}（預測一半機率到 {p['hi50']:g}，{ok_hi}到）；"
-                         f"最低 {lo:g}（預測一半機率到 {p['lo50']:g}，{ok_lo}到）")
-                L.append(f"     收盤 {cl:g}（預測中間值 {p['c50']:g}，8 成範圍 {p['c10']:g}～{p['c90']:g}，{in_c}範圍內）")
-    except FileNotFoundError:
-        pass
+                x = b[-1]
+                r.update(open=x["open"], high=x["high"], low=x["low"], close=x["close"])
+                f = lambda k: float(r[k])
+                prev = f("prev")
+                err = (x["close"] - f("c50")) / prev * 100
+                band = "在" if f("c25") <= x["close"] <= f("c75") else "不在"
+                L.append(f"  {r['code']} {nm.get(r['code'], '')}：收盤 {x['close']:g}，預測 {f('c50'):g}"
+                         f"（差 {err:+.1f}%，{band}一半機率範圍 {f('c25'):g}～{f('c75'):g} 內）")
+                L.append(f"     開盤 {x['open']:g}（估 {f('open_est'):g}）；最高 {x['high']:g}（預測一半機率到 {f('hi50'):g}）；"
+                         f"最低 {x['low']:g}（預測一半機率到 {f('lo50'):g}）")
+            write_log(rows)
+            # each stock's record over its last 20 finished days
+            L.append("")
+            L.append("【預測成績單】（每檔最近 20 個有結果的交易日）")
+            for code in sorted({r["code"] for r in rows}):
+                done = [r for r in rows if r["code"] == code and r.get("close") not in ("", None)][-20:]
+                if not done:
+                    continue
+                errs = [(float(r["close"]) - float(r["c50"])) / float(r["prev"]) * 100 for r in done]
+                hit = sum(float(r["c25"]) <= float(r["close"]) <= float(r["c75"]) for r in done) / len(done)
+                bias = sum(errs) / len(errs)
+                L.append(f"  {code} {nm.get(code, '')}：{len(done)} 天，收盤平均誤差 {sum(abs(e) for e in errs) / len(errs):.1f}%，"
+                         f"平均偏{'高' if bias < 0 else '低'} {abs(bias):.1f}%（預測比實際），一半範圍命中 {hit * 100:.0f}%")
+            L.append("  （命中率接近 50% 代表範圍寬窄剛好；滿 5 天後，早上的預測會依這些數字自動修正）")
     except Exception as ex:                               # noqa: BLE001
-        L.append(f"  （盤中預測對答案略過：{ex}）")
+        L.append(f"  （預測對答案略過：{ex}）")
 
     L += ["", "（由 GitHub Actions 在雲端自動產生，你的電腦關機也會寄出。數字來自證交所、櫃買中心、FinMind。不是投資建議。）"]
     return f"【收盤分析】{today} 加權 {(t_last / t_prev - 1) * 100:+.2f}%｜上漲 {up}／下跌 {down}", "\n".join(L)

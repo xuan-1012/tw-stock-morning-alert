@@ -88,7 +88,8 @@ def intraday(code, start, gap_est):
     hi = (d["max"] / d.open - 1) * 100
     lo = (d["min"] / d.open - 1) * 100
     cp = (d.close / d.prev - 1) * 100
-    rng = (d["max"] - d["min"]).replace(0, np.nan)
+    co = (d.close / d.open - 1) * 100
+    rng =(d["max"] - d["min"]).replace(0, np.nan)
     clv = ((d.close - d["min"]) / rng).fillna(0.5)                  # 0 = closed at the day's low, 1 = at the high
     near = (gap - gap_est).abs().sort_values().index[:80]
     day_rng = (d["max"] - d["min"]) / d.prev * 100
@@ -96,8 +97,11 @@ def intraday(code, start, gap_est):
     return {"n": len(near), "vol": vol,
             "hi50": float(np.percentile(hi[near], 50)) * vol, "hi80": float(np.percentile(hi[near], 80)) * vol,
             "lo50": float(np.percentile(lo[near], 50)) * vol, "lo20": float(np.percentile(lo[near], 20)) * vol,
-            "c10": float(np.percentile(cp[near], 10)), "c50": float(np.percentile(cp[near], 50)),
-            "c90": float(np.percentile(cp[near], 90)),
+            # close measured from the OPEN (not the previous close): the neighbours' own gaps differ from today's,
+            # and measuring from the previous close mixed that spread in and made the range far too wide
+            # recent volatility widens the band around the middle but must not move the middle itself
+            **{f"co{q}": float(np.percentile(co[near], 50) + (np.percentile(co[near], q) - np.percentile(co[near], 50)) * vol)
+               for q in (10, 25, 50, 75, 90)},
             "up_vs_prev": float((cp[near] > 0).mean()), "up_vs_open": float((d.close[near] > d.open[near]).mean()),
             "close_high": float((clv[near] >= 0.8).mean()), "close_low": float((clv[near] <= 0.2).mean())}
 
@@ -165,31 +169,86 @@ def limits(prev, code=""):
     return round(np.floor(up / tu + 1e-9) * tu, 2), round(np.ceil(dn / td - 1e-9) * td, 2)
 
 
+LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pred_log.csv")
+LOG_COLS = ["date", "code", "prev", "open_est", "hi50", "lo50", "c10", "c25", "c50", "c75", "c90", "news",
+            "open", "high", "low", "close"]
+
+
+def read_log():
+    """The prediction database: one row per stock per morning; the evening report fills open/high/low/close."""
+    import csv
+    try:
+        with open(LOG, encoding="utf-8", newline="") as f:
+            return list(csv.DictReader(f))
+    except FileNotFoundError:
+        return []
+
+
+def write_log(rows):
+    import csv
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    with open(LOG, "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=LOG_COLS)
+        w.writeheader()
+        for r in sorted(rows, key=lambda r: (r["date"], r["code"])):
+            w.writerow({k: r.get(k, "") for k in LOG_COLS})
+
+
+def calibration(code, today):
+    """This stock's own track record (up to 60 finished days before today): how far the close usually lands from the
+    predicted middle (bias, in % of the previous close) and whether the 50% band was too wide or too narrow (scale).
+    Both are shrunk toward 'no change' while there are few days: weight n / (n + 10). Needs 5+ days."""
+    rows = [r for r in read_log() if r["code"] == code and r["date"] < today and r.get("close")][-60:]
+    n = len(rows)
+    if n < 5:
+        return {"n": n, "bias": 0.0, "hi_bias": 0.0, "lo_bias": 0.0, "scale": 1.0}
+    f = lambda r, k: float(r[k])
+    err = np.array([(f(r, "close") - f(r, "c50")) / f(r, "prev") * 100 for r in rows])
+    half = np.array([max(1e-6, (f(r, "c75") - f(r, "c25")) / 2 / f(r, "prev") * 100) for r in rows])
+    hi_err = np.mean([(f(r, "high") - f(r, "hi50")) / f(r, "prev") * 100 for r in rows])
+    lo_err = np.mean([(f(r, "low") - f(r, "lo50")) / f(r, "prev") * 100 for r in rows])
+    w = n / (n + 10)
+    ratio = float(np.clip(np.median(np.abs(err) / half), 0.5, 2.0))   # 1.0 = the 50% band was right
+    return {"n": n, "bias": float(err.mean()) * w, "hi_bias": float(hi_err) * w, "lo_bias": float(lo_err) * w,
+            "scale": 1 + (ratio - 1) * w, "mae": float(np.abs(err).mean()), "hit50": float((np.abs(err) <= half).mean())}
+
+
 def day_lines(code, start, prev, gap_mid, preds, news):
-    """Lines for one stock: intraday high/low, close range, where it tends to close, and the news side."""
+    """Lines for one stock: intraday high/low, close (prediction + 50% band), where it tends to close, the news side,
+    and this stock's own calibration from the prediction database."""
     out = []
+    today = preds["date"]
     try:
         s = intraday(code, start, gap_mid)
+        cal = calibration(code, today)
         cap_hi, cap_lo = limits(prev, code)                         # ±10% price limits, on the tick
-        op = min(cap_hi, max(cap_lo, prev * (1 + gap_mid / 100)))
-        px = lambda pct_from_open: min(cap_hi, max(cap_lo, op * (1 + pct_from_open / 100)))
-        cl = lambda pct_from_prev: min(cap_hi, max(cap_lo, prev * (1 + pct_from_prev / 100)))
-        h50, h80, l50, l20 = px(s["hi50"]), px(s["hi80"]), px(s["lo50"]), px(s["lo20"])
-        c10, c50, c90 = cl(s["c10"]), cl(s["c50"]), cl(s["c90"])
+        clip = lambda v: min(cap_hi, max(cap_lo, v))
+        op = clip(prev * (1 + gap_mid / 100))
+        px = lambda pct_from_open, bias=0.0: clip(op * (1 + pct_from_open / 100) + prev * bias / 100)
+        h50, h80 = px(s["hi50"], cal["hi_bias"]), px(s["hi80"], cal["hi_bias"])
+        l50, l20 = px(s["lo50"], cal["lo_bias"]), px(s["lo20"], cal["lo_bias"])
+        mid = op * (1 + s["co50"] / 100) + prev * cal["bias"] / 100  # predicted close, after this stock's bias
+        band = lambda q: clip(mid + op * (s[f"co{q}"] - s["co50"]) / 100 * cal["scale"])
+        c10, c25, c50, c75, c90 = band(10), band(25), clip(mid), band(75), band(90)
         f = lambda v: f"{v:,.2f}"
-        out.append(f"     盤中最高：一半機率會到 {f(h50)}，8 成機率不超過 {f(h80)}"
-                   + ("（已是漲停價）" if h80 >= cap_hi * 0.999 else ""))
-        out.append(f"     盤中最低：一半機率會跌到 {f(l50)}，2 成機率跌破 {f(l20)}"
-                   + ("（已是跌停價）" if l20 <= cap_lo * 1.001 else ""))
-        out.append(f"     收盤：中間值 {f(c50)}（{(c50 / prev - 1) * 100:+.1f}%），8 成範圍 {f(c10)}～{f(c90)}；"
-                   f"收紅（高於昨收）機率 {s['up_vs_prev'] * 100:.0f}%")
+        out.append(f"     收盤預測：{f(c50)}（{(c50 / prev - 1) * 100:+.1f}%），一半機率落在 {f(c25)}～{f(c75)}"
+                   f"（8 成範圍 {f(c10)}～{f(c90)}）；收紅機率 {s['up_vs_prev'] * 100:.0f}%")
+        out.append(f"     盤中最高：一半機率會到 {f(h50)}" + ("（漲停價）" if h50 >= cap_hi * 0.999 else "")
+                   + f"；盤中最低：一半機率會到 {f(l50)}" + ("（跌停價）" if l50 <= cap_lo * 1.001 else ""))
         out.append(f"     尾盤：收在當天高檔的機率 {s['close_high'] * 100:.0f}%、收在低檔 {s['close_low'] * 100:.0f}%；"
                    f"收盤高於開盤的機率 {s['up_vs_open'] * 100:.0f}%")
-        note = "最近波動比平常大" if s["vol"] > 1.2 else "最近波動比平常小" if s["vol"] < 0.85 else ""
-        out.append(f"     （依過去 2 年開盤情況最接近的 {s['n']} 天統計{'，' + note + '，高低範圍已放大' if s['vol'] > 1.2 else '，' + note if note else ''}）")
+        if cal["n"] >= 5:
+            out.append(f"     本檔校正（過去 {cal['n']} 天）：收盤平均偏差 {cal['bias'] / (cal['n'] / (cal['n'] + 10)):+.1f}%、"
+                       f"平均誤差 {cal['mae']:.1f}%、一半範圍命中 {cal['hit50'] * 100:.0f}%；已依此修正"
+                       f"（往{'上' if cal['bias'] > 0 else '下'} {abs(cal['bias']):.1f}%，範圍 ×{cal['scale']:.2f}）")
+        else:
+            out.append(f"     本檔校正：預測紀錄第 {cal['n'] + 1} 天，滿 5 天後開始依這檔自己的誤差自動修正")
+        tilt = ""
+        if news is not None:
+            tilt = ("偏多" if news["pos"] > news["neg"] else "偏空" if news["neg"] > news["pos"] else "中性") if news["stories"] else "無"
         preds["stocks"][code] = {"prev": prev, "open": round(op, 2), "hi50": round(h50, 2), "hi80": round(h80, 2),
-                                 "lo50": round(l50, 2), "lo20": round(l20, 2), "c10": round(c10, 2),
-                                 "c50": round(c50, 2), "c90": round(c90, 2)}
+                                 "lo50": round(l50, 2), "lo20": round(l20, 2), "c10": round(c10, 2), "c25": round(c25, 2),
+                                 "c50": round(c50, 2), "c75": round(c75, 2), "c90": round(c90, 2), "news": tilt}
     except Exception as e:                                # noqa: BLE001
         out.append(f"     盤中範圍：無法估計（{e}）")
     if news is not None:
@@ -200,6 +259,16 @@ def day_lines(code, start, prev, gap_mid, preds, news):
         else:
             out.append("     消息面：昨晚到今早沒有重要新聞")
     return out
+
+
+def log_predictions(preds):
+    """Store this morning's predictions in the database (replacing any earlier run of the same day)."""
+    rows = [r for r in read_log() if r["date"] != preds["date"]]
+    for code, p in preds["stocks"].items():
+        rows.append({"date": preds["date"], "code": code, "prev": p["prev"], "open_est": p["open"], "hi50": p["hi50"],
+                     "lo50": p["lo50"], "c10": p["c10"], "c25": p["c25"], "c50": p["c50"], "c75": p["c75"],
+                     "c90": p["c90"], "news": p.get("news", "")})
+    write_log(rows)
 
 
 def build():
@@ -281,16 +350,21 @@ def build():
             lines.append("  ⚠ 昨晚有重大消息，開盤可能偏離上面的估計範圍")
     except Exception as e:                                # noqa: BLE001 — news is a bonus, never block the alert
         print("新聞抓取失敗：", e)
-    lines += ["", "提醒：開盤估計根據夜盤；最高、最低、收盤、尾盤是「過去 2 年開盤情況相似的日子」的統計範圍，",
-              "   不是保證，大約 2 成會落在範圍外。消息面只列出新聞與偏多偏空的字眼，沒有拿來調整數字。",
-              "   今晚的收盤分析會對答案，累積久了就看得出哪些範圍可信。不是投資建議。",
+    lines += ["", "提醒：開盤估計根據夜盤；收盤預測與最高最低，來自這檔股票「過去 2 年開盤情況相似的日子」，",
+              "   再依它在預測資料庫裡的實際誤差自動修正（滿 5 天才開始）。「一半機率」範圍約有一半的日子會落在外面。",
+              "   消息面只列出新聞與偏多偏空字眼，還沒拿來調整數字。今晚的收盤分析會對答案。不是投資建議。",
               "（由 GitHub Actions 在雲端自動產生，你的電腦關機也會寄出）"]
     try:
         with open(PRED, "w", encoding="utf-8") as f:
             json.dump(preds, f, ensure_ascii=False, indent=1)
     except OSError as e:
         print("預測沒存到：", e)
+    LAST_PREDS.clear()
+    LAST_PREDS.update(preds)
     return f"【開盤前提示】{today} 加權指數夜盤 {last.night_pct:+.2f}%", "\n".join(lines)
+
+
+LAST_PREDS = {}          # filled by build(); written to the prediction database only when the mail really goes out
 
 
 
@@ -322,4 +396,6 @@ if __name__ == "__main__":
         send(subject, body)
         with open(SENT, "w", encoding="utf-8") as f:
             f.write(today)
+        if LAST_PREDS.get("stocks"):
+            log_predictions(LAST_PREDS)
         print("\n已寄出")
