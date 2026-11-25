@@ -10,6 +10,7 @@
 """
 import json
 import os
+import re
 
 MODEL = os.environ.get("NEWS_MODEL", "claude-opus-5-5")
 
@@ -194,6 +195,8 @@ def matters(x, s=None):
     """False for news the explanation itself says has no clear effect on the market or the watch stocks."""
     if s is not None and s.get("mine"):
         return True
+    if re.search(r"對大盤和你的觀察股(都)?(影響不大|沒有明顯|無明顯|無直接)", x["impact"]):
+        return False                                    # the note itself says: affects neither
     if x.get("direction") in ("偏多", "偏空"):           # moves the market even if not your stocks: keep
         return True
     return not any(w in x["impact"] for w in ("影響不大", "沒有明顯", "無明顯", "方向不明", "無直接"))
