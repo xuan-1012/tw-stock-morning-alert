@@ -2049,6 +2049,21 @@
 "通穩",
 "逾9",
 "達科"
+],
+[
+"chinese",
+"dozen",
+"goods",
+"import",
+"major",
+"new",
+"other",
+"partners",
+"plans",
+"tariff",
+"taxes",
+"trading",
+"trump"
 ]
 ],
 "themes": [
@@ -2426,6 +2441,10 @@
 ],
 [
 "跌停"
+],
+[
+"tariff",
+"trump"
 ]
 ]
 }
