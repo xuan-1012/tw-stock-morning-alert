@@ -119,7 +119,7 @@ def _gemini_available():
              if "generateContent" in m.get("supportedGenerationMethods", [])
              and not any(w in m["name"] for w in ("embedding", "image", "tts", "audio", "live", "vision"))]
     flash = [n for n in names if "flash" in n and "lite" not in n]
-    return [n for n in flash + [n for n in names if "flash" in n] + names if n not in GEMINI_MODELS][:8]
+    return list(dict.fromkeys(flash + [n for n in names if "flash" in n] + names))[:8]
 
 
 def _gemini(stories, watch):
@@ -136,7 +136,10 @@ def _gemini(stories, watch):
             "contents": [{"role": "user", "parts": [{"text": json.dumps(payload, ensure_ascii=False)}]}],
             "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}}
     last = []
-    for model in GEMINI_MODELS + _gemini_available():
+    avail = _gemini_available()                          # what this key can use today, flash models first
+    order = ([os.environ["GEMINI_MODEL"]] if os.environ.get("GEMINI_MODEL") else []) + avail + \
+        [m for m in GEMINI_MODELS if m not in avail]
+    for model in dict.fromkeys(order):
         b = dict(body)
         if "2.5" in model or "latest" in model:         # skip the slow "thinking" step: short news notes don't need it
             b["generationConfig"] = {**body["generationConfig"], "thinkingConfig": {"thinkingBudget": 0}}
@@ -191,7 +194,9 @@ def matters(x, s=None):
     """False for news the explanation itself says has no clear effect on the market or the watch stocks."""
     if s is not None and s.get("mine"):
         return True
-    return not any(w in x["impact"] for w in ("影響不大", "沒有明顯", "無明顯", "方向不明"))
+    if x.get("direction") in ("偏多", "偏空"):           # moves the market even if not your stocks: keep
+        return True
+    return not any(w in x["impact"] for w in ("影響不大", "沒有明顯", "無明顯", "方向不明", "無直接"))
 
 
 def lines_for(stories, ex, link=True):
