@@ -8,11 +8,12 @@ jobs:
   t:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: python summarize.py
+      - name: probe endpoints
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          WATCH_CODES: ${{ vars.WATCH_CODES }}
+        run: |
+          B='{"model":"openai/gpt-4.1-mini","messages":[{"role":"user","content":"Reply exactly: pong"}]}'
+          echo "== models.github.ai"; curl -s -m 60 -w "\nHTTP %{http_code}\n" -X POST https://models.github.ai/inference/chat/completions -H "Authorization: Bearer $GITHUB_TOKEN" -H "Content-Type: application/json" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -d "$B" | head -c 600; echo
+          B2='{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Reply exactly: pong"}]}'
+          echo "== azure"; curl -s -m 60 -w "\nHTTP %{http_code}\n" -X POST https://models.inference.ai.azure.com/chat/completions -H "Authorization: Bearer $GITHUB_TOKEN" -H "Content-Type: application/json" -d "$B2" | head -c 600; echo
+          echo "== catalog"; curl -s -m 60 -w "\nHTTP %{http_code}\n" https://models.github.ai/catalog/models -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" | head -c 400; echo
