@@ -104,6 +104,24 @@ def _claude(stories, watch):
 GEMINI_MODELS = [m for m in (os.environ.get("GEMINI_MODEL"), "gemini-2.5-flash", "gemini-flash-latest", "gemini-2.0-flash") if m]
 
 
+def _gemini_available():
+    """Model names this key can use right now (Google renames models over time): flash models first, then others."""
+    import urllib.request
+    try:
+        req = urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
+                                     headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            models = json.loads(r.read().decode("utf-8")).get("models", [])
+    except Exception as e:                              # noqa: BLE001
+        print("Gemini 模型清單讀取失敗：", e)
+        return []
+    names = [m["name"].split("/", 1)[-1] for m in models
+             if "generateContent" in m.get("supportedGenerationMethods", [])
+             and not any(w in m["name"] for w in ("embedding", "image", "tts", "audio", "live", "vision"))]
+    flash = [n for n in names if "flash" in n and "lite" not in n]
+    return [n for n in flash + [n for n in names if "flash" in n] + names if n not in GEMINI_MODELS][:8]
+
+
 def _gemini(stories, watch):
     """Free: Google Gemini API (key from aistudio.google.com, no card). The free daily quota is far above our
     ~10-20 calls a day. Tries a few model names in case one is retired."""
@@ -117,8 +135,8 @@ def _gemini(stories, watch):
                 ensure_ascii=False)}]},
             "contents": [{"role": "user", "parts": [{"text": json.dumps(payload, ensure_ascii=False)}]}],
             "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}}
-    last = None
-    for model in GEMINI_MODELS:
+    last = []
+    for model in GEMINI_MODELS + _gemini_available():
         req = urllib.request.Request(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
@@ -129,11 +147,12 @@ def _gemini(stories, watch):
             data = json.loads(out["candidates"][0]["content"]["parts"][0]["text"])
             break
         except urllib.error.HTTPError as e:
-            last = f"{model}: HTTP {e.code}"
-            if e.code in (400, 401, 403):                 # bad key: other model names will not help
-                raise RuntimeError(last) from e
+            last.append(f"{model}: HTTP {e.code}")
+            if e.code in (401, 403):                      # bad key: other model names will not help
+                raise RuntimeError("; ".join(last)) from e
     else:
-        raise RuntimeError(f"Gemini 都失敗（{last}）")
+        raise RuntimeError(f"Gemini 都失敗（{'; '.join(last)}）")
+    print(f"Gemini 判讀：{model}")
     base = _rules(stories, watch)["items"]
     by_id = {}
     for x in data.get("items", []):
