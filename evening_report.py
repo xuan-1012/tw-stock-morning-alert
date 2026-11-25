@@ -289,7 +289,13 @@ def build(dry=False):
         last, prev = b[-1]["close"], b[-2]["close"]
         state = "突破 55 日高點（強勢）" if last > hi55 else "跌破 20 日低點（弱勢延續）" if last < lo20 else "在區間內"
         L.append(f"  {c} {nm.get(c, '')}：收 {last:g}（{(last / prev - 1) * 100:+.2f}%），55 日高 {hi55:.1f}／20 日低 {lo20:.1f}，{state}")
-        L.append(f"    S2 進場門檻：收盤站上 {hi55:.1f}（還差 {(hi55 / last - 1) * 100:+.1f}%）且大盤濾網打開")
+        gap = (hi55 / last - 1) * 100
+        if gap > 20:      # far below the breakout level: the price would read like an entry price, which it is not
+            L.append(f"    S2（追強勢、買創 55 日新高的股）：離買進訊號很遠（要漲 {gap:+.0f}% 才會出現），短期不會碰這檔")
+        elif gap > 0:
+            L.append(f"    S2 進場門檻：收盤站上 {hi55:.1f}（還差 {gap:+.1f}%）且大盤濾網打開")
+        else:
+            L.append("    S2：已站上 55 日高，若大盤濾網打開就符合買進條件")
 
     # 5) this morning's opening estimate vs actual
     try:
