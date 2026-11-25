@@ -102,4 +102,21 @@ def mail_lines(st, bars, nm, today):
         L.append(f"  明天開盤：{'買進' if o['side'] == 'buy' else '賣出'} {o['code']} {nm.get(o['code'], '')} {o['shares']:,} 股｜{o.get('why', '')}")
     if not s["positions"] and not orders:
         L.append("  目前空手，沒有掛單")
+    # the yardstick: is S2 doing better than simply holding 0050 since the account started?
+    try:
+        start_day = a.get("started", "")[:10]
+        z = [x for x in bars.get("0050", []) if x["time"] <= today]
+        base = [x for x in z if x["time"] < start_day][-1]["close"]   # close of the day before the account started
+        b_ret = (z[-1]["close"] / base - 1) * 100
+        diff = s["ret_pct"] - b_ret
+        L.append(f"  對照：同期一直抱 0050 是 {b_ret:+.2f}%，S2 {'領先' if diff >= 0 else '落後'} {abs(diff):.2f} 個百分點")
+    except (IndexError, KeyError, ZeroDivisionError):
+        pass
+    closed = [x for x in a["fills"] if "pnl" in x]
+    if closed:
+        avg = sum(x.get("pnl_pct", 0) for x in closed) / len(closed) if all("pnl_pct" in x for x in closed) else None
+        L.append(f"  已完成交易 {len(closed)}／25 筆" + (f"，平均每筆 {avg:+.2f}%" if avg is not None else "")
+                 + "（滿 25 筆檢查：平均虧錢或帳戶 -15% 就停用；每筆 > +1% 且贏 0050 才考慮真錢）")
+    else:
+        L.append("  已完成交易 0／25 筆（滿 25 筆檢查：平均虧錢或帳戶 -15% 就停用；每筆 > +1% 且贏 0050 才考慮真錢）")
     return L
