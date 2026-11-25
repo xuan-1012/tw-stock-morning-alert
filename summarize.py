@@ -137,12 +137,15 @@ def _gemini(stories, watch):
             "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}}
     last = []
     for model in GEMINI_MODELS + _gemini_available():
+        b = dict(body)
+        if "2.5" in model or "latest" in model:         # skip the slow "thinking" step: short news notes don't need it
+            b["generationConfig"] = {**body["generationConfig"], "thinkingConfig": {"thinkingBudget": 0}}
         req = urllib.request.Request(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            data=json.dumps(b, ensure_ascii=False).encode("utf-8"),
             headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"], "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=90) as r:
+            with urllib.request.urlopen(req, timeout=120) as r:
                 out = json.loads(r.read().decode("utf-8"))
             data = json.loads(out["candidates"][0]["content"]["parts"][0]["text"])
             break
@@ -150,6 +153,8 @@ def _gemini(stories, watch):
             last.append(f"{model}: HTTP {e.code}")
             if e.code in (401, 403):                      # bad key: other model names will not help
                 raise RuntimeError("; ".join(last)) from e
+        except Exception as e:                          # noqa: BLE001 — timeout / odd reply: try the next model
+            last.append(f"{model}: {type(e).__name__}")
     else:
         raise RuntimeError(f"Gemini 都失敗（{'; '.join(last)}）")
     print(f"Gemini 判讀：{model}")
