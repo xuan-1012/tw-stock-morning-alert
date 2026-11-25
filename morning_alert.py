@@ -171,7 +171,11 @@ def limits(prev, code=""):
 
 LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pred_log.csv")
 LOG_COLS = ["date", "code", "prev", "open_est", "hi50", "lo50", "c10", "c25", "c50", "c75", "c90", "news",
+            # the model's prediction BEFORE any correction: corrections are learned from these, so a correction is
+            # never measured against an already-corrected number (that would compound and drift)
+            "raw_hi50", "raw_lo50", "raw_c25", "raw_c50", "raw_c75",
             "open", "high", "low", "close"]
+NEWS_MIN_DAYS = 3        # days with a given news tilt (all watch stocks pooled) before it moves a prediction
 
 
 def read_log():
@@ -202,15 +206,28 @@ def calibration(code, today):
     n = len(rows)
     if n < 5:
         return {"n": n, "bias": 0.0, "hi_bias": 0.0, "lo_bias": 0.0, "scale": 1.0}
-    f = lambda r, k: float(r[k])
-    err = np.array([(f(r, "close") - f(r, "c50")) / f(r, "prev") * 100 for r in rows])
-    half = np.array([max(1e-6, (f(r, "c75") - f(r, "c25")) / 2 / f(r, "prev") * 100) for r in rows])
-    hi_err = np.mean([(f(r, "high") - f(r, "hi50")) / f(r, "prev") * 100 for r in rows])
-    lo_err = np.mean([(f(r, "low") - f(r, "lo50")) / f(r, "prev") * 100 for r in rows])
+    f = lambda r, k: float(r.get("raw_" + k) or r[k])            # the uncorrected prediction when it was stored
+    err = np.array([(float(r["close"]) - f(r, "c50")) / float(r["prev"]) * 100 for r in rows])
+    half = np.array([max(1e-6, (f(r, "c75") - f(r, "c25")) / 2 / float(r["prev"]) * 100) for r in rows])
+    hi_err = np.mean([(float(r["high"]) - f(r, "hi50")) / float(r["prev"]) * 100 for r in rows])
+    lo_err = np.mean([(float(r["low"]) - f(r, "lo50")) / float(r["prev"]) * 100 for r in rows])
     w = n / (n + 10)
     ratio = float(np.clip(np.median(np.abs(err) / half), 0.5, 2.0))   # 1.0 = the 50% band was right
     return {"n": n, "bias": float(err.mean()) * w, "hi_bias": float(hi_err) * w, "lo_bias": float(lo_err) * w,
             "scale": 1 + (ratio - 1) * w, "mae": float(np.abs(err).mean()), "hit50": float((np.abs(err) <= half).mean())}
+
+
+def news_effect(tilt, today):
+    """How much the close has landed above (+) or below (-) the uncorrected prediction on days with this news tilt,
+    compared with all days, pooled over every watch stock (one stock alone would take months to learn).
+    Shrunk by n / (n + 10); 0 until NEWS_MIN_DAYS such days exist. Returns (effect %, days, raw effect %)."""
+    rows = [r for r in read_log() if r["date"] < today and r.get("close")]
+    err = lambda r: (float(r["close"]) - float(r.get("raw_c50") or r["c50"])) / float(r["prev"]) * 100
+    same = [err(r) for r in rows if r.get("news") == tilt]
+    if tilt not in ("偏多", "偏空") or len(same) < NEWS_MIN_DAYS:
+        return 0.0, len(same), 0.0
+    raw = float(np.mean(same) - np.mean([err(r) for r in rows]))
+    return raw * len(same) / (len(same) + 10), len(same), raw
 
 
 def day_lines(code, start, prev, gap_mid, preds, news):
@@ -221,15 +238,24 @@ def day_lines(code, start, prev, gap_mid, preds, news):
     try:
         s = intraday(code, start, gap_mid)
         cal = calibration(code, today)
+        tilt = ""
+        if news is not None:
+            tilt = ("偏多" if news["pos"] > news["neg"] else "偏空" if news["neg"] > news["pos"] else "中性") if news["stories"] else "無"
+        n_eff, n_days, n_raw = news_effect(tilt, today)
         cap_hi, cap_lo = limits(prev, code)                         # ±10% price limits, on the tick
         clip = lambda v: min(cap_hi, max(cap_lo, v))
         op = clip(prev * (1 + gap_mid / 100))
+        shift = cal["bias"] + n_eff                                  # this stock's own bias + what this kind of news did
         px = lambda pct_from_open, bias=0.0: clip(op * (1 + pct_from_open / 100) + prev * bias / 100)
-        h50, h80 = px(s["hi50"], cal["hi_bias"]), px(s["hi80"], cal["hi_bias"])
-        l50, l20 = px(s["lo50"], cal["lo_bias"]), px(s["lo20"], cal["lo_bias"])
-        mid = op * (1 + s["co50"] / 100) + prev * cal["bias"] / 100  # predicted close, after this stock's bias
-        band = lambda q: clip(mid + op * (s[f"co{q}"] - s["co50"]) / 100 * cal["scale"])
+        h50, h80 = px(s["hi50"], cal["hi_bias"] + n_eff), px(s["hi80"], cal["hi_bias"] + n_eff)
+        l50, l20 = px(s["lo50"], cal["lo_bias"] + n_eff), px(s["lo20"], cal["lo_bias"] + n_eff)
+        raw_mid = op * (1 + s["co50"] / 100)
+        mid = raw_mid + prev * shift / 100
+        band = lambda q, m=mid, k=cal["scale"]: clip(m + op * (s[f"co{q}"] - s["co50"]) / 100 * k)
         c10, c25, c50, c75, c90 = band(10), band(25), clip(mid), band(75), band(90)
+        raw = {"raw_hi50": round(px(s["hi50"]), 2), "raw_lo50": round(px(s["lo50"]), 2),
+               "raw_c25": round(band(25, raw_mid, 1.0), 2), "raw_c50": round(clip(raw_mid), 2),
+               "raw_c75": round(band(75, raw_mid, 1.0), 2)}
         f = lambda v: f"{v:,.2f}"
         out.append(f"     收盤預測：{f(c50)}（{(c50 / prev - 1) * 100:+.1f}%），一半機率落在 {f(c25)}～{f(c75)}"
                    f"（8 成範圍 {f(c10)}～{f(c90)}）；收紅機率 {s['up_vs_prev'] * 100:.0f}%")
@@ -243,12 +269,15 @@ def day_lines(code, start, prev, gap_mid, preds, news):
                        f"（往{'上' if cal['bias'] > 0 else '下'} {abs(cal['bias']):.1f}%，範圍 ×{cal['scale']:.2f}）")
         else:
             out.append(f"     本檔校正：預測紀錄第 {cal['n'] + 1} 天，滿 5 天後開始依這檔自己的誤差自動修正")
-        tilt = ""
-        if news is not None:
-            tilt = ("偏多" if news["pos"] > news["neg"] else "偏空" if news["neg"] > news["pos"] else "中性") if news["stories"] else "無"
+        if tilt in ("偏多", "偏空"):
+            if n_days >= NEWS_MIN_DAYS:
+                out.append(f"     消息面調整：過去 {n_days} 個「{tilt}」日，收盤平均比預測{'高' if n_raw > 0 else '低'} "
+                           f"{abs(n_raw):.1f}%，今天預測已往{'上' if n_eff > 0 else '下'}調 {abs(n_eff):.1f}%")
+            else:
+                out.append(f"     消息面調整：「{tilt}」日的紀錄 {n_days} 天，滿 {NEWS_MIN_DAYS} 天開始依實際結果調整")
         preds["stocks"][code] = {"prev": prev, "open": round(op, 2), "hi50": round(h50, 2), "hi80": round(h80, 2),
                                  "lo50": round(l50, 2), "lo20": round(l20, 2), "c10": round(c10, 2), "c25": round(c25, 2),
-                                 "c50": round(c50, 2), "c75": round(c75, 2), "c90": round(c90, 2), "news": tilt}
+                                 "c50": round(c50, 2), "c75": round(c75, 2), "c90": round(c90, 2), "news": tilt, **raw}
     except Exception as e:                                # noqa: BLE001
         out.append(f"     盤中範圍：無法估計（{e}）")
     if news is not None:
@@ -267,7 +296,8 @@ def log_predictions(preds):
     for code, p in preds["stocks"].items():
         rows.append({"date": preds["date"], "code": code, "prev": p["prev"], "open_est": p["open"], "hi50": p["hi50"],
                      "lo50": p["lo50"], "c10": p["c10"], "c25": p["c25"], "c50": p["c50"], "c75": p["c75"],
-                     "c90": p["c90"], "news": p.get("news", "")})
+                     "c90": p["c90"], "news": p.get("news", ""),
+                     **{k: p.get(k, "") for k in ("raw_hi50", "raw_lo50", "raw_c25", "raw_c50", "raw_c75")}})
     write_log(rows)
 
 
@@ -352,7 +382,8 @@ def build():
         print("新聞抓取失敗：", e)
     lines += ["", "提醒：開盤估計根據夜盤；收盤預測與最高最低，來自這檔股票「過去 2 年開盤情況相似的日子」，",
               "   再依它在預測資料庫裡的實際誤差自動修正（滿 5 天才開始）。「一半機率」範圍約有一半的日子會落在外面。",
-              "   消息面只列出新聞與偏多偏空字眼，還沒拿來調整數字。今晚的收盤分析會對答案。不是投資建議。",
+              "   消息面：同一種新聞（偏多／偏空）的日子累積 3 天以上，會依那些日子的實際結果調整預測。",
+              "   今晚的收盤分析會對答案。不是投資建議。",
               "（由 GitHub Actions 在雲端自動產生，你的電腦關機也會寄出）"]
     try:
         with open(PRED, "w", encoding="utf-8") as f:
