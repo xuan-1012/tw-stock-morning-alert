@@ -115,14 +115,23 @@ def quotes():
 def news(now, hours=WINDOW_H):
     """[(id, 發布時間, 標題, 連結, 來源)]，只留最近 hours 小時，新到舊。"""
     items, since = [], now - timedelta(hours=hours)
-    try:
-        d = get_json("https://api.cnyes.com/media/api/v1/newslist/category/headline?limit="
-                     + ("40" if hours <= 6 else "100"), 30)
-        for x in d["items"]["data"]:
-            items.append((f"cnyes:{x['newsId']}", datetime.fromtimestamp(x["publishAt"], TPE), x["title"].strip(),
-                          f"https://news.cnyes.com/news/id/{x['newsId']}", "鉅亨網"))
-    except Exception as e:                             # noqa: BLE001
-        print("鉅亨網失敗：", e)
+    seen_ids = set()
+    for cat in ("headline", "tw_stock"):              # 頭條 + 台股新聞（個股消息多在這裡）
+        try:
+            d = get_json(f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}?limit="
+                         + ("40" if hours <= 6 else "100"), 30)
+            for x in d["items"]["data"]:
+                if x["newsId"] in seen_ids:
+                    continue
+                seen_ids.add(x["newsId"])
+                # 鉅亨網的新聞自帶 3 點重點摘要（summary）和相關股票代號（stock），不用點進去看
+                summ = html.unescape(re.sub(r"<[^>]+>", "", x.get("summary") or "")).replace("\r", "")
+                stocks = [str(s.get("code", s)) if isinstance(s, dict) else str(s) for s in (x.get("stock") or [])]
+                items.append((f"cnyes:{x['newsId']}", datetime.fromtimestamp(x["publishAt"], TPE), x["title"].strip(),
+                              f"https://news.cnyes.com/news/id/{x['newsId']}", "鉅亨網",
+                              {"summary": [s.strip() for s in summ.split("\n") if s.strip()][:3], "stocks": stocks}))
+        except Exception as e:                         # noqa: BLE001
+            print(f"鉅亨網（{cat}）失敗：", e)
     days = max(1, -(-hours // 24))
     mine_q = " OR ".join(f'"{n}"' for n in MINE.values() if n and not n.isdigit())
     for i, (q, lang) in enumerate(QUERIES + ([(mine_q, "zh")] if mine_q else [])):
@@ -140,7 +149,7 @@ def news(now, hours=WINDOW_H):
                 title = re.sub(r"\s+-\s+" + re.escape(src) + r"$", "", title) if src else title
                 link = re.search(r"<link>(.*?)</link>", it, re.S).group(1).strip()
                 t = email.utils.parsedate_to_datetime(re.search(r"<pubDate>(.*?)</pubDate>", it).group(1)).astimezone(TPE)
-                items.append(("g:" + title[:60], t, title, link, src))
+                items.append(("g:" + title[:60], t, title, link, src, {"summary": [], "stocks": []}))
         except Exception as e:                         # noqa: BLE001
             print(f"Google 新聞（{q}）失敗：", e)
     return sorted([x for x in items if x[1] >= since], key=lambda x: x[1], reverse=True)
@@ -181,8 +190,10 @@ def stories(items, price_moved=False):
         first = c["items"][0]
         text = " ".join(x[2] for x in c["items"])
         ent, act, noise = has(ENTITY, text), has(ACTION, text), has(NOISE, first[2])
+        extra = next((x[5] for x in c["items"] if len(x) > 5 and x[5].get("summary")), {"summary": [], "stocks": []})
+        tagged = {s for x in c["items"] if len(x) > 5 for s in x[5].get("stocks", [])}   # 鉅亨網標的相關股票
         mine = [f"{c_} {n}" for c_, n in MINE.items()
-                if (n and not n.isdigit() and n in text) or re.search(rf"(?<!\d){c_}(?!\d)", text)]
+                if (n and not n.isdigit() and n in text) or re.search(rf"(?<!\d){c_}(?!\d)", text) or c_ in tagged]
         score = ((3 if len(ent) >= 2 else 2) if ent else 0) + (3 if act else 0) \
             + (1 if MAGNITUDE.search(text) else 0) + (1 if has(URGENT, text) else 0) \
             + min(3, len(c["sources"]) - 1) + (2 if price_moved and ent else 0) - (4 if noise else 0) \
@@ -190,7 +201,8 @@ def stories(items, price_moved=False):
         out.append({"score": score, "time": first[1], "latest": c["items"][-1][1], "title": first[2], "mine": mine,
                     "link": first[3], "source": first[4], "n": len(c["sources"]), "g": c["g"],
                     "kw": sorted({w.strip() for w in ent + act}),
-                    "why": "、".join(dict.fromkeys(w.strip() for w in ent[:2] + act[:2]))})
+                    "why": "、".join(dict.fromkeys(w.strip() for w in ent[:2] + act[:2])),
+                    "summary": extra["summary"], "stocks": sorted(tagged)})
     return sorted(out, key=lambda s: (s["score"], s["latest"]), reverse=True)
 
 
@@ -200,15 +212,18 @@ NEG = ["跌停", "重挫", "大跌", "下修", "調降", "虧損", "利空", "�
        "出清", "崩", "下殺", "翻黑", "疲弱", "降評"]
 
 
-def stock_news(now, hours):
-    """給開盤前提示用：每檔觀察股這段期間的新聞，以及偏多/偏空（只數字眼，沒有拿來改價格預測）。"""
+def stock_news(now, hours, sts=None):
+    """給開盤前提示用：每檔觀察股這段期間的新聞（最多 2 則，一則新聞只算給一檔，避免重複）。
+    sts：已經抓好打好分的 stories()，給了就不再重抓（Google 查太多次會被擋）。"""
     out = {c: {"stories": [], "pos": 0, "neg": 0} for c in MINE}
-    for s in stories(news(now, hours)):
-        if not s["mine"] or s["score"] < 4 or has(NOISE, s["title"]):   # 論壇、網友貼文不算消息面
+    used = set()
+    for s in sts if sts is not None else stories(news(now, hours)):
+        if not s["mine"] or s["score"] < 4 or has(NOISE, s["title"]) or id(s) in used:   # 論壇、網友貼文不算消息面
             continue
         for tag in s["mine"]:
             c = tag.split()[0]
-            if c in out and len(out[c]["stories"]) < 3:
+            if c in out and len(out[c]["stories"]) < 2 and id(s) not in used:
+                used.add(id(s))
                 out[c]["stories"].append(s)
                 out[c]["pos"] += len(has(POS, s["title"]))
                 out[c]["neg"] += len(has(NEG, s["title"]))
@@ -281,14 +296,23 @@ def main(dry, show_all=False):
         return
 
     lines = [f"盤後快訊｜{now:%m/%d %H:%M}（台北時間）", ""]
+    ex = {"items": [], "overall": ""}
     if hot:
-        lines.append("【重要新聞】")
-        for s in hot[:5]:
-            lines.append(f"  ● {s['time']:%H:%M} {'【你的觀察股 ' + '、'.join(s['mine']) + '】' if s['mine'] else ''}{s['title']}")
-            lines.append(f"    {s['source']}" + (f"，共 {s['n']} 家媒體報導" if s["n"] > 1 else "")
-                         + (f"｜{s['why']}" if s["why"] else ""))
-            if s["link"].startswith("https://news.cnyes.com"):
-                lines.append(f"    {s['link']}")
+        from summarize import explain, matters
+        ex = explain(hot[:8], MINE)
+        keep = [(s, x) for s, x in zip(hot[:8], ex["items"]) if matters(x, s)][:5]   # no-effect news is not worth a mail
+        hot = [s for s, _ in keep]
+        ex = {"items": [x for _, x in keep], "overall": ex["overall"]}
+    if not triggers and not hot:
+        if not dry:
+            save(st)
+        return
+    if hot:
+        from summarize import lines_for
+        if ex["overall"]:
+            lines += ["【一句話重點】", f"  {ex['overall']}", ""]
+        lines.append("【重要新聞】（重點與可能影響）")
+        lines += lines_for(hot[:5], ex)
         lines.append("")
     if triggers:
         lines.append("【價格大動】")

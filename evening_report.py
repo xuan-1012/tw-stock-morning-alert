@@ -316,43 +316,37 @@ def build(dry=False):
     except Exception as ex:
         L.append(f"  （開盤對答案略過：{ex}）")
 
-    # 6) this morning's predictions vs what happened, written back into the prediction database (data/pred_log.csv),
-    #    plus each stock's running record — the morning alert uses that record to correct the next prediction
+    # 6) this morning's direction calls vs what happened, written back into the prediction database
+    #    (data/pred_log.csv); the morning alert suspends a stock's calls if its record turns bad
     try:
-        from morning_alert import read_log, write_log
+        from morning_alert import call_hit, read_log, write_log
         rows = read_log()
         todays = [r for r in rows if r["date"] == today]
+        lines6 = []
+        for r in todays:
+            b = bars.get(r["code"]) or []
+            if not b or b[-1]["time"] != today:
+                continue
+            x = b[-1]
+            r.update(open=x["open"], high=x["high"], low=x["low"], close=x["close"])
+            oe = float(r["open_est"])
+            line = f"  {r['code']} {nm.get(r['code'], '')}：開盤 {x['open']:g}（估 {oe:g}，差 {(x['open'] / oe - 1) * 100:+.1f}%）"
+            h = call_hit(r)
+            if h is not None:
+                line += f"；早上判斷「收盤{r['call']}」，實際收 {x['close']:g} → {'對' if h else '錯'}"
+            lines6.append(line)
         if todays:
-            L.append("")
-            L.append("【今天早上的預測 vs 實際】")
-            for r in todays:
-                b = bars.get(r["code"]) or []
-                if not b or b[-1]["time"] != today:
-                    continue
-                x = b[-1]
-                r.update(open=x["open"], high=x["high"], low=x["low"], close=x["close"])
-                f = lambda k: float(r[k])
-                prev = f("prev")
-                err = (x["close"] - f("c50")) / prev * 100
-                band = "在" if f("c25") <= x["close"] <= f("c75") else "不在"
-                L.append(f"  {r['code']} {nm.get(r['code'], '')}：收盤 {x['close']:g}，預測 {f('c50'):g}"
-                         f"（差 {err:+.1f}%，{band}一半機率範圍 {f('c25'):g}～{f('c75'):g} 內）")
-                L.append(f"     開盤 {x['open']:g}（估 {f('open_est'):g}）；最高 {x['high']:g}（預測一半機率到 {f('hi50'):g}）；"
-                         f"最低 {x['low']:g}（預測一半機率到 {f('lo50'):g}）")
             write_log(rows)
-            # each stock's record over its last 20 finished days
-            L.append("")
-            L.append("【預測成績單】（每檔最近 20 個有結果的交易日）")
-            for code in sorted({r["code"] for r in rows}):
-                done = [r for r in rows if r["code"] == code and r.get("close") not in ("", None)][-20:]
-                if not done:
-                    continue
-                errs = [(float(r["close"]) - float(r["c50"])) / float(r["prev"]) * 100 for r in done]
-                hit = sum(float(r["c25"]) <= float(r["close"]) <= float(r["c75"]) for r in done) / len(done)
-                bias = sum(errs) / len(errs)
-                L.append(f"  {code} {nm.get(code, '')}：{len(done)} 天，收盤平均誤差 {sum(abs(e) for e in errs) / len(errs):.1f}%，"
-                         f"平均偏{'高' if bias < 0 else '低'} {abs(bias):.1f}%（預測比實際），一半範圍命中 {hit * 100:.0f}%")
-            L.append("  （命中率接近 50% 代表範圍寬窄剛好；滿 5 天後，早上的預測會依這些數字自動修正）")
+        if lines6:
+            L += ["", "【今天早上的預測 vs 實際】"] + lines6
+        record = []
+        for code in sorted({r["code"] for r in rows}):
+            hits = [call_hit(r) for r in rows if r["code"] == code]
+            hits = [v for v in hits if v is not None]
+            if hits:
+                record.append(f"  {code} {nm.get(code, '')}：方向判斷 {len(hits)} 次，對 {sum(hits)} 次（{sum(hits) / len(hits) * 100:.0f}%）")
+        if record:
+            L += ["", "【方向判斷成績單】（判斷 10 次以上、命中不到 55% 的股票會自動停止判斷）"] + record
     except Exception as ex:                               # noqa: BLE001
         L.append(f"  （預測對答案略過：{ex}）")
 

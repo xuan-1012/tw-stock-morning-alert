@@ -21,11 +21,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"           # news_watch.py uses the standard library only: no pip install, a few seconds per run
+      - run: pip install -q anthropic
       - run: python news_watch.py
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # optional: news key points + impact by Claude
           WATCH_CODES: ${{ vars.WATCH_CODES || '2327,4909' }}
       - name: Remember what was sent
         run: |
