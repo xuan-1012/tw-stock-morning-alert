@@ -69,7 +69,8 @@ def fit(night, g):
     b, a = np.polyfit(j.night_pct, j.gap, 1)
     res = j.gap - (a + b * j.night_pct)
     hit = (np.sign(a + b * j.night_pct) == np.sign(j.gap))[j.gap.abs() > 0.05].mean()
-    return {"a": a, "b": b, "lo": np.percentile(res, 10), "hi": np.percentile(res, 90), "hit": hit, "n": len(j)}
+    return {"a": a, "b": b, "lo": np.percentile(res, 10), "hi": np.percentile(res, 90), "hit": hit, "n": len(j),
+            "mae": float(np.median(np.abs(res)))}             # typical miss: half the days land closer than this
 
 
 def intraday(code, start, gap_est):
@@ -171,9 +172,6 @@ def limits(prev, code=""):
 
 LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pred_log.csv")
 LOG_COLS = ["date", "code", "prev", "open_est", "call", "prob", "news", "open", "high", "low", "close"]
-CALL_MIN_PROB = 0.70     # only say a direction when 70%+ of similar past days went that way ...
-CALL_MIN_DAYS = 30       # ... and there were at least this many similar days
-TRACK_MIN_CALLS = 10     # after this many judged calls, a stock whose calls hit < 55% gets its calls suspended
 
 
 def read_log():
@@ -212,14 +210,15 @@ def track(code, today):
 
 
 def direction_call(s):
-    """The one call worth making today, or None. s = intraday() stats from the nearest-gap days."""
-    if s["n"] < CALL_MIN_DAYS:
-        return None
-    # only open→close: "a -5% open will close below yesterday" is obvious and worthless; whether the day recovers
-    # from the open or keeps falling is the part nobody can see from the open alone
-    cands = [("高於開盤", s["up_vs_open"]), ("低於開盤", 1 - s["up_vs_open"])]
-    name, p = max(cands, key=lambda x: x[1])
-    return (name, p) if p >= CALL_MIN_PROB else None
+    """Always a call (the user wants one every day): close above (收紅) or below (收黑) yesterday's close, with the
+    share of the nearest-gap past days that went that way. Confidence: 高 ≥70%, 中 ≥60%, 低 otherwise."""
+    p = s["up_vs_prev"]
+    name, prob = ("收紅", p) if p >= 0.5 else ("收黑", 1 - p)
+    return name, prob
+
+
+def tier(prob):
+    return "高" if prob >= 0.70 else "中" if prob >= 0.60 else "低"
 
 
 def day_lines(code, start, prev, gap_mid, preds, story_lines):
@@ -233,15 +232,9 @@ def day_lines(code, start, prev, gap_mid, preds, story_lines):
         s = intraday(code, start, gap_mid)
         call = direction_call(s)
         n, h = track(code, today)
-        if call and n >= TRACK_MIN_CALLS and h / n < 0.55:
-            out.append(f"     方向：暫停（這檔過去 {n} 次方向判斷只對 {h} 次，不夠準）")
-            call = None
-        elif call:
-            word = {"收紅": "收盤高於昨收", "收黑": "收盤低於昨收", "高於開盤": "收盤高於開盤", "低於開盤": "收盤低於開盤"}[call[0]]
-            rec = f"；這檔的方向判斷目前 {h}/{n} 次正確" if n else ""
-            out.append(f"     方向：{word}（過去 {s['n']} 個開盤情況相似的日子，{call[1] * 100:.0f}% 是這樣{rec}）")
-        else:
-            out.append("     方向：沒有明確方向（相似的日子漲跌各半，不硬猜）")
+        rec = f"；這檔目前 {h}/{n} 次猜對" if n else ""
+        out.append(f"     收盤方向：{call[0]}（機率 {call[1] * 100:.0f}%，信心{tier(call[1])}；"
+                   f"依過去 {s['n']} 個開盤情況相似的日子{rec}）")
     except Exception as e:                                # noqa: BLE001
         out.append(f"     方向：無法判斷（{e}）")
     out += story_lines or ["     消息面：昨晚到今早沒有這檔的重要新聞"]
@@ -325,8 +318,8 @@ def build():
             lu, ld = limits(prev_close, code) if code != "TAIEX" else (float("inf"), 0.0)
             at = lambda pct: min(lu, max(ld, prev_close * (1 + pct / 100)))
             tag = "（漲停價）" if at(mid) >= lu else "（跌停價）" if at(mid) <= ld else ""
-            lines.append(f"  {name}：昨收 {fmt(prev_close)} → 開盤約 {fmt(at(mid))}{tag}（{mid:+.2f}%），"
-                         f"8 成機率在 {fmt(at(lo))}～{fmt(at(hi))}；過去 2 年猜開盤方向 {m['hit'] * 100:.0f}% 正確")
+            lines.append(f"  {name}：昨收 {fmt(prev_close)} → 開盤約 {fmt(at(mid))}{tag}（{mid:+.2f}%，"
+                         f"平常誤差約 ±{m['mae']:.1f}%）；過去 2 年猜開盤方向 {m['hit'] * 100:.0f}% 正確")
             if code != "TAIEX":
                 st = per_stock.get(code) or []
                 story_lines = []
@@ -351,8 +344,9 @@ def build():
                          f"（方向{'正確' if np.sign(est) == np.sign(g.gap.iloc[-1]) else '錯誤'}）")
     except Exception:
         pass
-    lines += ["", "說明：開盤估計根據昨晚台指期夜盤。個股「方向」只在過去相似的日子有 7 成以上走同一邊（至少 30 次）才寫，",
-              "   每次判斷都記進資料庫、收盤後對答案；某檔判斷 10 次以上命中不到 55%，就自動停用那檔的方向判斷。",
+    lines += ["", "說明：開盤估計根據昨晚台指期夜盤，「平常誤差」是過去一半的日子會比這個差距更準。",
+              "   收盤方向每天都給，機率來自過去開盤情況最接近的日子；信心高（7 成以上）、中（6 成以上）、低（不到 6 成）。",
+              "   每次判斷都記進資料庫，收盤分析會依信心高低分別報告命中率，讓你知道哪種等級可以參考。",
               "   不是投資建議。（由 GitHub Actions 在雲端自動產生，電腦關機也會寄出）"]
     try:
         with open(PRED, "w", encoding="utf-8") as f:

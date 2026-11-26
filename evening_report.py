@@ -345,14 +345,24 @@ def build(dry=False):
             write_log(rows)
         if lines6:
             L += ["", "【今天早上的預測 vs 實際】"] + lines6
+        from morning_alert import tier
         record = []
         for code in sorted({r["code"] for r in rows}):
             hits = [call_hit(r) for r in rows if r["code"] == code]
             hits = [v for v in hits if v is not None]
             if hits:
-                record.append(f"  {code} {nm.get(code, '')}：方向判斷 {len(hits)} 次，對 {sum(hits)} 次（{sum(hits) / len(hits) * 100:.0f}%）")
+                record.append(f"  {code} {nm.get(code, '')}：收盤方向猜了 {len(hits)} 次，對 {sum(hits)} 次（{sum(hits) / len(hits) * 100:.0f}%）")
+        by_tier = {}
+        for r in rows:
+            v = call_hit(r)
+            if v is not None and r.get("prob"):
+                by_tier.setdefault(tier(float(r["prob"])), []).append(v)
+        for t in ("高", "中", "低"):
+            if t in by_tier:
+                x = by_tier[t]
+                record.append(f"  信心{t}的判斷：{len(x)} 次，對 {sum(x)} 次（{sum(x) / len(x) * 100:.0f}%）")
         if record:
-            L += ["", "【方向判斷成績單】（判斷 10 次以上、命中不到 55% 的股票會自動停止判斷）"] + record
+            L += ["", "【收盤方向成績單】（命中率明顯高於 50% 的信心等級才值得參考）"] + record
     except Exception as ex:                               # noqa: BLE001
         L.append(f"  （預測對答案略過：{ex}）")
 
