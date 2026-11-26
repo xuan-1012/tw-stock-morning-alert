@@ -330,6 +330,9 @@ def build():
                 dirs = [ex_by_id[id(x)]["direction"] for x in st if id(x) in ex_by_id]
                 preds["stocks"][code]["news"] = ("偏多" if dirs.count("偏多") > dirs.count("偏空") else
                                                  "偏空" if dirs.count("偏空") > dirs.count("偏多") else "中性") if dirs else "無"
+                preds["stocks"][code]["err"] = round(m["mae"], 2)     # shown by the phone page next to the estimate
+            else:
+                preds["index"] = {"prev": prev_close, "open": round(at(mid), 2), "err": round(m["mae"], 2)}
         except Exception as e:
             lines.append(f"  {name}：無法估計（{e}）")
     # how did yesterday's estimate do?
