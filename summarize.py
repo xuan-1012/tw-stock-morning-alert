@@ -65,7 +65,10 @@ SYSTEM = """你是台股新聞分析助理，讀者是一位台灣散戶，用�
   沒有明顯關聯就直接說「對大盤和你的觀察股影響不大」，不要硬湊
 - direction：對台股的短線方向判讀 偏多／偏空／中性
 最後 overall：把所有新聞合起來，用一兩句話說今天台股最需要注意的事。
-不要給買賣建議，不要寫目標價，不確定就說不確定。"""
+不要給買賣建議，不要寫目標價，不確定就說不確定。
+如果有提供「市場已經反應」（例如台指期夜盤、美股收盤漲跌），昨晚的新聞多半已經反映在這些價格裡：
+overall 和 direction 要跟這些實際價格一致，不要只憑新聞標題就說大盤會大跌或大漲。"""
+CONTEXT = ""   # set by the morning alert: what prices already did overnight, so the notes don't contradict them
 
 SCHEMA = {
     "type": "object",
@@ -87,7 +90,7 @@ SCHEMA = {
 def _claude(stories, watch):
     import anthropic                                   # only needed when the key is set
     client = anthropic.Anthropic()
-    payload = {"觀察股": [f"{c} {n}" for c, n in watch.items()],
+    payload = {"市場已經反應": CONTEXT, "觀察股": [f"{c} {n}" for c, n in watch.items()],
                "新聞": [{"id": i, "標題": s["title"], "來源": s.get("source", ""), "時間": s["time"].strftime("%m/%d %H:%M"),
                         "內文重點": s.get("summary") or []} for i, s in enumerate(stories)]}
     resp = client.messages.create(
@@ -128,7 +131,7 @@ def _gemini(stories, watch):
     ~10-20 calls a day. Tries a few model names in case one is retired."""
     import urllib.error
     import urllib.request
-    payload = {"觀察股": [f"{c} {n}" for c, n in watch.items()],
+    payload = {"市場已經反應": CONTEXT, "觀察股": [f"{c} {n}" for c, n in watch.items()],
                "新聞": [{"id": i, "標題": s["title"], "來源": s.get("source", ""), "時間": s["time"].strftime("%m/%d %H:%M"),
                         "內文重點": s.get("summary") or []} for i, s in enumerate(stories)]}
     body = {"systemInstruction": {"parts": [{"text": SYSTEM + "\n只回傳 JSON，格式：" + json.dumps(

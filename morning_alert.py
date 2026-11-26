@@ -295,6 +295,9 @@ def build():
         mine_ids = {id(x) for v in per_stock.values() for x in v}
         top = [x for x in sts if x["score"] >= 6 and id(x) not in mine_ids][:8]
         allst = top + [x for v in per_stock.values() for x in v]
+        import summarize
+        summarize.CONTEXT = (f"台指期夜盤 {last.night_pct:+.2f}%；美股：" +
+                             "、".join(f"{k} {v[2]:+.2f}%" for k, v in us.items() if v))
         ex = explain(allst, {c: nm.get(c, c) for c in WATCH})
         ex_by_id = {id(x): e for x, e in zip(allst, ex["items"])}
         top = [x for x in top if matters(ex_by_id[id(x)], x)][:5]   # drop news with no clear effect on you
