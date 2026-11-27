@@ -1,18 +1,17 @@
-"""開盤前提示 — runs in GitHub Actions every weekday ~05:40 Taipei (after the TAIEX futures night session closes
-at 05:00 and US markets have closed). Estimates TODAY's opening range only (no close forecast: history shows
-close direction is barely better than a coin flip). Sends one e-mail. No AI, no tokens.
+"""開盤前提示 — triggered by cron-job.org at 06:40 Taipei (backup 07:10). One e-mail. Local test: --dry-run
 
-Model (refit every run on the last ~2 years, so it never goes stale):
-    open gap % of X  =  a + b x (night-session change % of TX futures)
-    80% range = 10th..90th percentile of the past residuals
-Secrets (GitHub repository settings -> Secrets): GMAIL_USER, GMAIL_APP_PASSWORD, MAIL_TO
-Local test: python morning_alert.py --dry-run
+Open estimate (refit every run on the last ~2 years):  open gap % = a + b x (TX futures night-session change %),
+shown as a point estimate with the typical (median absolute) error.
+Close direction vs yesterday's close: logistic model in data/close_model.json, fitted on 5 years of every liquid
+TW stock (research/close_dir_model.py, train_close_model.py); always gives 收紅/收黑 with an honest probability.
+Secrets: GMAIL_USER, GMAIL_APP_PASSWORD, MAIL_TO (+ optional GEMINI_API_KEY for news summaries).
 """
 import json
 import os
 import sys
 import urllib.request
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -209,12 +208,29 @@ def track(code, today):
     return len(hits), sum(hits)
 
 
-def direction_call(s):
-    """Always a call (the user wants one every day): close above (收紅) or below (收黑) yesterday's close, with the
-    share of the nearest-gap past days that went that way. Confidence: 高 ≥70%, 中 ≥60%, 低 otherwise."""
-    p = s["up_vs_prev"]
-    name, prob = ("收紅", p) if p >= 0.5 else ("收黑", 1 - p)
-    return name, prob
+MODEL = json.loads((Path(__file__).resolve().parent / "data" / "close_model.json").read_text(encoding="utf-8"))
+
+
+def direction_call(code, night_pct):
+    """Close direction vs yesterday's close from a logistic model fitted on 5 years of every liquid TW stock
+    (research/close_dir_model.py). Inputs known before the open: last night's TX futures move, yesterday's return,
+    limit-up/down yesterday, 5/20-day returns, 20-day volatility, distance from the 20-day average, volume ratio.
+    Out-of-sample 2025-02..2026-11: 59% overall; when it says >=60% it was right 66.5%, >=65% 70.5%, >=70% 73%."""
+    d = finmind("TaiwanStockPrice", code, (datetime.now(TPE) - timedelta(days=60)).strftime("%Y-%m-%d"))
+    d = d[d.close > 0].sort_values("date")
+    c, v = d.close.astype(float).reset_index(drop=True), d.Trading_Volume.astype(float).reset_index(drop=True)
+    r = c.pct_change() * 100
+    f = {"night": night_pct, "r1": r.iloc[-1], "r5": (c.iloc[-1] / c.iloc[-6] - 1) * 100,
+         "r20": (c.iloc[-1] / c.iloc[-21] - 1) * 100, "vol20": r.tail(20).std(),
+         "ma20": (c.iloc[-1] / c.tail(20).mean() - 1) * 100, "vr": v.iloc[-1] / v.tail(20).mean()}
+    f["limup"], f["limdn"] = float(f["r1"] >= 9.5), float(f["r1"] <= -9.5)
+    z = MODEL["intercept"] + sum(w * float(f[k]) for k, w in zip(MODEL["cols"], MODEL["coef"]))
+    p = 1 / (1 + np.exp(-z))
+    why = []
+    if f["limup"]: why.append("昨天漲停（隔天偏強）")
+    if f["limdn"]: why.append("昨天跌停（隔天偏弱）")
+    if abs(night_pct) >= 0.5: why.append(f"夜盤 {night_pct:+.1f}%")
+    return ("收紅", float(p)) if p >= 0.5 else ("收黑", float(1 - p)), why
 
 
 def tier(prob):
@@ -229,14 +245,15 @@ def day_lines(code, start, prev, gap_mid, preds, story_lines):
     op = min(cap_hi, max(cap_lo, prev * (1 + gap_mid / 100)))
     call = None
     try:
-        s = intraday(code, start, gap_mid)
-        call = direction_call(s)
+        call, why = direction_call(code, preds["night"])
         n, h = track(code, today)
         rec = f"；這檔目前 {h}/{n} 次猜對" if n else ""
-        out.append(f"     收盤方向：{call[0]}（機率 {call[1] * 100:.0f}%，信心{tier(call[1])}；"
-                   f"依過去 {s['n']} 個開盤情況相似的日子{rec}）")
+        note = "；五五波，參考就好" if call[1] < 0.6 else ""
+        out.append(f"     收盤方向：{call[0]}（機率 {call[1] * 100:.0f}%，信心{tier(call[1])}"
+                   f"{'；' + '、'.join(why) if why else ''}{note}{rec}）")
     except Exception as e:                                # noqa: BLE001
-        out.append(f"     方向：無法判斷（{e}）")
+        call = None
+        out.append(f"     收盤方向：資料不足（{e}）")
     out += story_lines or ["     消息面：昨晚到今早沒有這檔的重要新聞"]
     preds["stocks"][code] = {"prev": prev, "open": round(op, 2), "call": call[0] if call else "",
                              "prob": round(call[1], 3) if call else ""}
@@ -303,7 +320,7 @@ def build():
     except Exception as e:                                # noqa: BLE001 — news is a bonus, never block the alert
         print("新聞處理失敗：", e)
     lines.append("【今天開盤估計】")
-    preds = {"date": today, "stocks": {}}
+    preds = {"date": today, "stocks": {}, "night": float(last.night_pct)}
     for code, name in [("TAIEX", "加權指數")] + [(c, f"{c} {nm[c]}") for c in WATCH]:
         try:
             g = gaps(code, start)
@@ -348,7 +365,7 @@ def build():
     except Exception:
         pass
     lines += ["", "說明：開盤估計根據昨晚台指期夜盤，「平常誤差」是過去一半的日子會比這個差距更準。",
-              "   收盤方向每天都給，機率來自過去開盤情況最接近的日子；信心高（7 成以上）、中（6 成以上）、低（不到 6 成）。",
+              "   收盤方向每天都給，機率來自全市場 5 年資料訓練的模型（看夜盤、昨天有沒有漲跌停、近期漲幅和量）；模型沒看過的 2 年測試：說 6 成以上時約 66% 猜對、7 成以上約 73% 猜對；信心高（7 成以上）、中（6 成以上）、低（不到 6 成）。",
               "   每次判斷都記進資料庫，收盤分析會依信心高低分別報告命中率，讓你知道哪種等級可以參考。",
               "   不是投資建議。（由 GitHub Actions 在雲端自動產生，電腦關機也會寄出）"]
     try:
