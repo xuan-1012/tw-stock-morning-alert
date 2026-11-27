@@ -4450,13 +4450,20 @@
 "tariff",
 "trump",
 "week"
+],
+[
+"alice",
+"blackwell",
+"china",
+"chips",
+"huang",
+"nvidia",
+"site",
+"tied",
+"turn"
 ]
 ],
 "themes": [
-[
-"比特幣",
-"財報"
-],
 [
 "大單",
 "比特幣"
@@ -4901,6 +4908,10 @@
 "soar",
 "tariff",
 "trump"
+],
+[
+"china",
+"nvidia"
 ]
 ]
 }
