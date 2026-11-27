@@ -4697,12 +4697,21 @@
 "階b",
 "高階",
 "黃樂"
+],
+[
+"back",
+"bounce",
+"micron",
+"nvidia",
+"snap",
+"spacex",
+"stocks",
+"surge",
+"trillion",
+"washout"
 ]
 ],
 "themes": [
-[
-"跌停"
-],
 [
 "tariff",
 "trump"
@@ -5150,6 +5159,11 @@
 "中國",
 "輝達",
 "黃仁勳"
+],
+[
+"micron",
+"nvidia",
+"surge"
 ]
 ]
 }
