@@ -46,20 +46,51 @@ def valid_code(c):
     return (len(c) == 4 and c.isdigit()) or (c.startswith("00") and 4 <= len(c) <= 6)
 
 
+def _roc(day):
+    """YYYYMMDD -> the ROC date string TWSE open data uses (20261201 -> 1151201)."""
+    return f"{int(day[:4]) - 1911}{day[4:]}"
+
+
+def twse_day(day):
+    """TWSE listed stocks for `day` -> rows [code, open, high, low, close, volume, value].
+
+    1st choice: www.twse.com.tw (full table, ready right after the close). Since 2026-12-01 that site refuses
+    automated requests from abroad (GitHub gets 307, Japan gets the connection dropped), so fall back to TWSE's
+    open-data API (openapi.twse.com.tw), which only serves the latest day and publishes it later in the evening.
+    Returns [] when neither has `day` yet."""
+    try:
+        t = _get(f"https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date={day}&type=ALLBUT0999&response=json")
+        rows = []
+        if t.get("stat") == "OK":
+            for tb in t.get("tables", []):
+                f = tb.get("fields") or []
+                if "證券代號" in f and "收盤價" in f and len(tb.get("data") or []) > 300:
+                    i = {k: f.index(k) for k in ("證券代號", "開盤價", "最高價", "最低價", "收盤價", "成交股數", "成交金額")}
+                    for r in tb["data"]:
+                        c = r[i["證券代號"]].strip()
+                        if valid_code(c) and _num(r[i["收盤價"]]):
+                            rows.append([c] + [_num(r[i[k]]) for k in ("開盤價", "最高價", "最低價", "收盤價", "成交股數", "成交金額")])
+        if rows:
+            return rows
+    except Exception as e:                                # noqa: BLE001
+        print("證交所網站抓不到（", e, "）→ 改用證交所開放資料")
+    data = get_json("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL", timeout=90)
+    if not data or data[0].get("Date") != _roc(day):
+        raise RuntimeError(f"證交所開放資料還沒有 {day}（目前是 {data[0].get('Date') if data else '空的'}）")
+    rows = []
+    for r in data:
+        c = str(r.get("Code", "")).strip()
+        if valid_code(c) and _num(r.get("ClosingPrice")):
+            rows.append([c] + [_num(r.get(k)) for k in ("OpeningPrice", "HighestPrice", "LowestPrice", "ClosingPrice",
+                                                         "TradeVolume", "TradeValue")])
+    return rows
+
+
 def fetch_day(day):
     """day YYYYMMDD -> rows [code, open, high, low, close, volume, value]; raises if TPEx is not ready."""
-    rows = []
-    t = _get(f"https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date={day}&type=ALLBUT0999&response=json")
-    if t.get("stat") != "OK":
+    rows = twse_day(day)
+    if not rows:
         return []
-    for tb in t.get("tables", []):
-        f = tb.get("fields") or []
-        if "證券代號" in f and "收盤價" in f and len(tb.get("data") or []) > 300:
-            i = {k: f.index(k) for k in ("證券代號", "開盤價", "最高價", "最低價", "收盤價", "成交股數", "成交金額")}
-            for r in tb["data"]:
-                c = r[i["證券代號"]].strip()
-                if valid_code(c) and _num(r[i["收盤價"]]):
-                    rows.append([c] + [_num(r[i[k]]) for k in ("開盤價", "最高價", "最低價", "收盤價", "成交股數", "成交金額")])
     twse = {r[0] for r in rows}
     t = _get(f"https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date={day[:4]}%2F{day[4:6]}%2F{day[6:]}&response=json")
     if str(t.get("date", "")) != day:
@@ -104,13 +135,30 @@ def load_bars():
 
 
 def taiex_close(ymd):
-    """(close, change %) of the TAIEX from TWSE's own after-close index table (available right after the close)."""
-    t = _get(f"https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date={ymd}&type=IND&response=json")
-    for tb in t.get("tables", []):
-        for r in tb.get("data") or []:
-            if r and r[0] == "發行量加權股價指數":
-                return _num(r[1]), _num(r[4])
-    raise RuntimeError("證交所指數資料尚未公布")
+    """(close, change %) of the TAIEX for `ymd`. Tries the TWSE site, then TWSE open data, then Yahoo (^TWII)."""
+    try:
+        t = _get(f"https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date={ymd}&type=IND&response=json")
+        for tb in t.get("tables", []):
+            for r in tb.get("data") or []:
+                if r and r[0] == "發行量加權股價指數":
+                    return _num(r[1]), _num(r[4])
+    except Exception as e:                                # noqa: BLE001
+        print("證交所指數網站抓不到（", e, "）→ 改用其他來源")
+    try:
+        for r in get_json("https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX", timeout=60):
+            if r.get("指數") == "發行量加權股價指數" and r.get("日期") == _roc(ymd):
+                pct = _num(r.get("漲跌百分比"))
+                return _num(r.get("收盤指數")), -pct if r.get("漲跌") == "-" else pct
+    except Exception as e:                                # noqa: BLE001
+        print("證交所開放資料指數抓不到（", e, "）")
+    c = get_json("https://query1.finance.yahoo.com/v8/finance/chart/%5ETWII?range=5d&interval=1d", timeout=60)["chart"]["result"][0]
+    days = [datetime.fromtimestamp(x, TPE).strftime("%Y%m%d") for x in c["timestamp"]]
+    closes = c["indicators"]["quote"][0]["close"]
+    if ymd in days:
+        i = days.index(ymd)
+        if closes[i] and i > 0 and closes[i - 1]:
+            return closes[i], (closes[i] / closes[i - 1] - 1) * 100
+    raise RuntimeError("加權指數今天的收盤還拿不到")
 
 
 def levels(b):
@@ -174,15 +222,15 @@ def build(dry=False):
     if "--refetch" in sys.argv and (MKT / f"{ymd}.csv").exists():
         (MKT / f"{ymd}.csv").unlink()          # test hook: prove the exchanges are reachable from here
     if not (MKT / f"{ymd}.csv").exists():
-        for attempt in range(6):
+        for attempt in range(24):                # up to ~2 hours: TWSE open data publishes later in the evening
             try:
                 rows = fetch_day(ymd)
                 if rows:
                     save_day(ymd, rows)
-                break
-            except RuntimeError as e:
+                    break
+            except Exception as e:                # noqa: BLE001 — not published yet, or a source is refusing us
                 print(e, "→ 5 分鐘後重試")
-                time.sleep(300)
+            time.sleep(300)
     if not (MKT / f"{ymd}.csv").exists():
         return None, "今天的全市場資料還沒公布，不寄信"
     bars = load_bars()
@@ -194,10 +242,10 @@ def build(dry=False):
         try:
             t_last, t_pct = taiex_close(ymd)
             break
-        except RuntimeError:
+        except Exception as e:                    # noqa: BLE001
             if attempt == 3:
                 raise
-            print("證交所指數尚未公布 → 5 分鐘後重試")
+            print(e, "→ 5 分鐘後重試")
             time.sleep(300)
     t_prev = t_last / (1 + t_pct / 100)
     up = down = flat = lu = ld = 0
