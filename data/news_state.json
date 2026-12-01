@@ -5865,14 +5865,17 @@
 "金主",
 "陷盤",
 "隱憂"
+],
+[
+"announcement",
+"cerebras",
+"jumps",
+"nvidia",
+"shock",
+"stock"
 ]
 ],
 "themes": [
-[
-"jensen",
-"nvidia",
-"plunge"
-],
 [
 "罰",
 "輝達",
@@ -6325,6 +6328,11 @@
 [
 "訂單",
 "輝達"
+],
+[
+"announce",
+"nvidia",
+"soar"
 ]
 ]
 }
