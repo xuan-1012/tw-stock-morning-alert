@@ -364,9 +364,12 @@ def build(dry=False):
                 m = fit(night[night.index < today], g[g.index < today])
                 est = m["a"] + m["b"] * night.loc[today, "night_pct"]
                 act = g.loc[today, "gap"]
-                inr = m["lo"] <= act - est <= m["hi"]
-                L.append(f"  {label}：估 {est:+.2f}%，實際開盤 {act:+.2f}%（方向{'正確' if np.sign(est) == np.sign(act) else '錯誤'}，"
-                         f"{'在' if inr else '不在'} 80% 範圍內）")
+                # scored by how far off it was and against the do-nothing guess "opens flat" -- never by
+                # "inside a range": a wide enough range always "hits" and says nothing (user, 2026-12-02)
+                err, naive = abs(act - est), abs(act)
+                verdict = "比直接猜平盤準" if err < naive else "沒有比直接猜平盤準"
+                L.append(f"  {label}：估 {est:+.2f}%，實際開盤 {act:+.2f}%，差 {err:.2f} 個百分點"
+                         f"（方向{'正確' if np.sign(est) == np.sign(act) else '錯誤'}；{verdict}）")
     except Exception as ex:
         L.append(f"  （開盤對答案略過：{ex}）")
 
