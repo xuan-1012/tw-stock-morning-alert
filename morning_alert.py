@@ -211,11 +211,24 @@ def track(code, today):
 MODEL = json.loads((Path(__file__).resolve().parent / "data" / "close_model.json").read_text(encoding="utf-8"))
 
 
+def honest(kind, prob, hot):
+    """How often this kind of call was actually right out of sample (2025-02..2026-11), by confidence bucket and by
+    hot / normal stock. The raw model probability overstates it on hot names (watchlist 2026-11-27..12-02: 5/16)."""
+    m = MODEL.get(kind) or {}
+    rows = (m.get("calib") or {}).get("hot" if hot else "normal")
+    if not rows:
+        return prob
+    for lo, hi, hit in zip(MODEL["edges"][:-1], MODEL["edges"][1:], rows):
+        if lo <= prob < hi:
+            return hit if hit is not None else prob
+    return prob
+
+
 def direction_call(code, night_pct):
     """Close direction vs yesterday's close from a logistic model fitted on 5 years of every liquid TW stock
-    (research/close_dir_model.py). Inputs known before the open: last night's TX futures move, yesterday's return,
-    limit-up/down yesterday, 5/20-day returns, 20-day volatility, distance from the 20-day average, volume ratio.
-    Out-of-sample 2025-02..2026-11: 59% overall; when it says >=60% it was right 66.5%, >=65% 70.5%, >=70% 73%."""
+    (research/train_close_model.py). Before the open it uses only what is known at 06:40; the page re-scores it after
+    09:00 with today's opening gap ("open" model: 65% out of sample vs 57-59% before the open).
+    Returns ((call, honest hit rate), why, extra) where extra carries what the page needs for the after-open update."""
     d = finmind("TaiwanStockPrice", code, (datetime.now(TPE) - timedelta(days=60)).strftime("%Y-%m-%d"))
     d = d[d.close > 0].sort_values("date")
     c, v = d.close.astype(float).reset_index(drop=True), d.Trading_Volume.astype(float).reset_index(drop=True)
@@ -224,13 +237,25 @@ def direction_call(code, night_pct):
          "r20": (c.iloc[-1] / c.iloc[-21] - 1) * 100, "vol20": r.tail(20).std(),
          "ma20": (c.iloc[-1] / c.tail(20).mean() - 1) * 100, "vr": v.iloc[-1] / v.tail(20).mean()}
     f["limup"], f["limdn"] = float(f["r1"] >= 9.5), float(f["r1"] <= -9.5)
-    z = MODEL["intercept"] + sum(w * float(f[k]) for k, w in zip(MODEL["cols"], MODEL["coef"]))
+    hot = f["r5"] >= 15 or f["r20"] >= 30
+    pre = MODEL.get("pre") or {"cols": MODEL["cols"], "coef": MODEL["coef"], "intercept": MODEL["intercept"]}
+    z = pre["intercept"] + sum(w * float(f[k]) for k, w in zip(pre["cols"], pre["coef"]))
     p = 1 / (1 + np.exp(-z))
+    extra = {"hot": bool(hot)}
+    om = MODEL.get("open")
+    if om:
+        gi = om["cols"].index("gap")
+        extra["z0"] = round(om["intercept"] + sum(w * float(f[k]) for i, (k, w) in enumerate(zip(om["cols"], om["coef"]))
+                                                  if i != gi), 5)
+        extra["gw"] = om["coef"][gi]
     why = []
+    if hot: why.append(f"熱門股（5日{f['r5']:+.0f}%、20日{f['r20']:+.0f}%），盤前猜方向本來就不準")
     if f["limup"]: why.append("昨天漲停（隔天偏強）")
     if f["limdn"]: why.append("昨天跌停（隔天偏弱）")
     if abs(night_pct) >= 0.5: why.append(f"夜盤 {night_pct:+.1f}%")
-    return ("收紅", float(p)) if p >= 0.5 else ("收黑", float(1 - p)), why
+    raw = max(p, 1 - p)
+    call = ("收紅" if p >= 0.5 else "收黑", float(honest("pre", raw, hot)))
+    return call, why, extra
 
 
 def tier(prob):
@@ -243,20 +268,20 @@ def day_lines(code, start, prev, gap_mid, preds, story_lines):
     today = preds["date"]
     cap_hi, cap_lo = limits(prev, code)
     op = min(cap_hi, max(cap_lo, prev * (1 + gap_mid / 100)))
-    call = None
+    call, extra = None, {}
     try:
-        call, why = direction_call(code, preds["night"])
+        call, why, extra = direction_call(code, preds["night"])
         n, h = track(code, today)
         rec = f"；這檔目前 {h}/{n} 次猜對" if n else ""
-        note = "；五五波，參考就好" if call[1] < 0.6 else ""
-        out.append(f"     收盤方向：{call[0]}（機率 {call[1] * 100:.0f}%，信心{tier(call[1])}"
+        note = "；五五波，等開盤後看手機版的更新" if call[1] < 0.6 else ""
+        out.append(f"     收盤方向：{call[0]}（過去同類情況猜對 {call[1] * 100:.0f}%，信心{tier(call[1])}"
                    f"{'；' + '、'.join(why) if why else ''}{note}{rec}）")
     except Exception as e:                                # noqa: BLE001
         call = None
         out.append(f"     收盤方向：資料不足（{e}）")
     out += story_lines or ["     消息面：昨晚到今早沒有這檔的重要新聞"]
     preds["stocks"][code] = {"prev": prev, "open": round(op, 2), "call": call[0] if call else "",
-                             "prob": round(call[1], 3) if call else ""}
+                             "prob": round(call[1], 3) if call else "", **extra}
     return out
 
 
@@ -320,7 +345,8 @@ def build():
     except Exception as e:                                # noqa: BLE001 — news is a bonus, never block the alert
         print("新聞處理失敗：", e)
     lines.append("【今天開盤估計】")
-    preds = {"date": today, "stocks": {}, "night": float(last.night_pct)}
+    preds = {"date": today, "stocks": {}, "night": float(last.night_pct),
+             "open_calib": {"edges": MODEL.get("edges"), **((MODEL.get("open") or {}).get("calib") or {})}}
     for code, name in [("TAIEX", "加權指數")] + [(c, f"{c} {nm[c]}") for c in WATCH]:
         try:
             g = gaps(code, start)
@@ -365,7 +391,7 @@ def build():
     except Exception:
         pass
     lines += ["", "說明：開盤估計根據昨晚台指期夜盤，「平常誤差」是過去一半的日子會比這個差距更準。",
-              "   收盤方向每天都給，機率來自全市場 5 年資料訓練的模型（看夜盤、昨天有沒有漲跌停、近期漲幅和量）；模型沒看過的 2 年測試：說 6 成以上時約 66% 猜對、7 成以上約 73% 猜對；信心高（7 成以上）、中（6 成以上）、低（不到 6 成）。",
+              "   收盤方向：寫的百分比是「過去 2 年模型沒看過的資料裡，同樣情況實際猜對幾次」，不是模型自己喊的機率。熱門股（近 5 天漲 15% 以上或 20 天漲 30% 以上）盤前通常只有 5 成多準，所以多半標信心低；9 點開盤後手機版會加入開盤價重算，準度約 65%，信心高時約 75～85%。",
               "   每次判斷都記進資料庫，收盤分析會依信心高低分別報告命中率，讓你知道哪種等級可以參考。",
               "   不是投資建議。（由 GitHub Actions 在雲端自動產生，電腦關機也會寄出）"]
     try:
