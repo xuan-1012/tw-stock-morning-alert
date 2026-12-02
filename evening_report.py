@@ -319,6 +319,16 @@ def build(dry=False):
     except Exception as ex:
         L.append(f"【Claude 模擬帳戶】更新失敗：{ex}（明天會自動補跑）")
     L.append("")
+    try:                                   # S3: monthly-revenue momentum, data/s3_account.json (research/revenue_momentum.py)
+        import s3_account
+        real3 = not dry and not any(a.startswith("--day=") for a in sys.argv)
+        L += s3_account.mail_lines(s3_account.update(bars, today, keep=real3), bars, nm, today)
+        wl = s3_account.watch_lines(WATCH, nm)
+        if wl:
+            L += ["", "【觀察股月營收】（事實資料，不是預測）"] + wl
+    except Exception as ex:
+        L.append(f"【S3 月營收模擬帳戶】更新失敗：{ex}（明天會自動補跑）")
+    L.append("")
     L.append(f"【全市場掃描】{n} 檔（日均成交額 ≥ 5,000 萬）：創 55 日新高 {len(ups)} 檔、跌破 20 日低點 {len(dns)} 檔")
     if ups:
         L.append("  新高（成交額前 10）：" + "、".join(f"{c}{nm.get(c, '')}" for *_, c, _p, _h in [(u[0], u[1], u[2], u[3]) for u in ups[:10]]))

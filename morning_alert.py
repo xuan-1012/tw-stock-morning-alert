@@ -282,6 +282,13 @@ def day_lines(code, start, prev, gap_mid, preds, story_lines):
     out += story_lines or ["     消息面：昨晚到今早沒有這檔的重要新聞"]
     preds["stocks"][code] = {"prev": prev, "open": round(op, 2), "call": call[0] if call else "",
                              "prob": round(call[1], 3) if call else "", **extra}
+    try:                                                  # plain fact for the phone page: last month's revenue
+        import revenue
+        rv = revenue.facts().get(code)
+        if rv:
+            preds["stocks"][code]["rev"] = rv
+    except Exception:                                     # noqa: BLE001
+        pass
     return out
 
 
