@@ -7,16 +7,6 @@
 },
 "sent": [
 [
-"ban",
-"brookline",
-"crypto",
-"kiosks",
-"massachusetts",
-"reports",
-"scam",
-"weighs"
-],
-[
 "behind",
 "binance",
 "controls",
@@ -8005,15 +7995,18 @@
 "should",
 "trump",
 "warsh"
+],
+[
+"alert",
+"bitcoin",
+"dents",
+"encryption",
+"nearly",
+"sentiment",
+"tumbles"
 ]
 ],
 "themes": [
-[
-"nvidia",
-"台積電",
-"宣布",
-"美光"
-],
 [
 "川普",
 "白宮",
@@ -8457,6 +8450,10 @@
 [
 "fed",
 "trump"
+],
+[
+"bitcoin",
+"tumble"
 ]
 ]
 }
