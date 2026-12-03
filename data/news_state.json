@@ -7762,14 +7762,21 @@
 "jitters",
 "quantum",
 "rate"
+],
+[
+"big",
+"bitcoin",
+"crash",
+"ethereum",
+"mstr",
+"slump",
+"stock",
+"tech",
+"warning",
+"xrp"
 ]
 ],
 "themes": [
-[
-"跌破",
-"輝達",
-"黃仁勳"
-],
 [
 "大單",
 "比特幣"
@@ -8218,6 +8225,11 @@
 [
 "bitcoin",
 "rate hike"
+],
+[
+"bitcoin",
+"crash",
+"ether"
 ]
 ]
 }
