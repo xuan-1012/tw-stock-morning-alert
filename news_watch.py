@@ -49,12 +49,24 @@ NOISE = ["基金", "法說", "專欄", "理財", "盤前分析", "盤後分析",
          "scandal", "could", "can still", "here's", "掃描",
          # 論壇、網友、八卦文：有提到股票，但不是會影響股價的消息
          "爆料同學會", "熱門話題", "網友", "網笑", "網曝", "朋友", "韭菜", "崩潰", "吵架", "仇人", "心軟", "全砍", "爛死"]
+# 美國重要經濟數據（非農、CPI、利率決議…）：一公布就必寄，不靠一般分數
+MACRO = ["非農", "nonfarm", "payroll", "就業報告", "jobs report", "失業率", "unemployment rate", "cpi", "消費者物價",
+         "通膨數據", "pce", "利率決議", "fomc", "fed decision", "rate decision", "gdp"]
+RESULT = ["公布", "出爐", "預期", "不如", "優於", "低於", "高於", "意外", "減少", "增加", "下降", "上升", "維持",
+          "降息", "升息", "forecast", "expected", "fell", "rose", "beat", "miss", "unchanged", "decline", "rise",
+          "jump", "drop", "rate cut", "rate hike", "holds"]
+MACRO_GROUP = {"非農": "非農", "nonfarm": "非農", "payroll": "非農", "就業報告": "非農", "jobs report": "非農",
+               "失業率": "非農", "unemployment rate": "非農", "cpi": "CPI", "消費者物價": "CPI", "通膨數據": "CPI",
+               "pce": "CPI", "利率決議": "利率", "fomc": "利率", "fed decision": "利率", "rate decision": "利率",
+               "gdp": "GDP"}
+PREVIEW = ["即將", "料將", "將支撐", "將支持", "預計將", "公布前", "前瞻", "ahead of", "what to expect", "could", "will "]
 URGENT = ["即時", "快訊", "突發", "驚爆", "breaking", "just in"]
 MAGNITUDE = re.compile(r"\d+(\.\d+)?\s*(%|％|點|萬美元|美元大關|倍)")
 STOP = {"the", "and", "for", "with", "from", "that", "this", "after", "over", "into", "its", "are", "was", "has", "will"}
 QUERIES = [("輝達 OR 黃仁勳 OR 台積電 OR 美光", "zh"), ("川普 OR 關稅 OR 聯準會 OR 鮑爾", "zh"),
            ("比特幣 OR 加密貨幣 OR 以太幣", "zh"), ("Nvidia OR TSMC OR \"Jensen Huang\"", "en"),
-           ("Trump tariff OR Fed OR Powell", "en"), ("bitcoin OR crypto", "en")]
+           ("Trump tariff OR Fed OR Powell", "en"), ("bitcoin OR crypto", "en"),
+           ("非農 OR CPI OR 失業率 OR 利率決議", "zh"), ("\"jobs report\" OR payrolls OR CPI OR FOMC", "en")]
 WINDOW_H = 3               # 只看最近 3 小時發布的新聞
 SEND_SCORE = 6
 WATCH = [c.strip() for c in os.environ.get("WATCH_CODES", "2327,4909").split(",") if c.strip()]
@@ -198,9 +210,13 @@ def stories(items, price_moved=False):
             + (1 if MAGNITUDE.search(text) else 0) + (1 if has(URGENT, text) else 0) \
             + min(3, len(c["sources"]) - 1) + (2 if price_moved and ent else 0) - (4 if noise else 0) \
             + (4 if mine else 0)
+        macro = has(MACRO, first[2]) if has(RESULT, first[2]) and not has(PREVIEW, first[2]) else []
+        if macro:                                     # 數據已公布：必寄；同一天同一種數據只寄一次
+            score = max(score, SEND_SCORE) + 6
         out.append({"score": score, "time": first[1], "latest": c["items"][-1][1], "title": first[2], "mine": mine,
                     "link": first[3], "source": first[4], "n": len(c["sources"]), "g": c["g"],
-                    "kw": sorted({w.strip() for w in ent + act}),
+                    "kw": (["MACRO", MACRO_GROUP[macro[0].strip()], f"{first[1]:%Y-%m-%d}"] if macro
+                           else sorted({w.strip() for w in ent + act})),
                     "why": "、".join(dict.fromkeys(w.strip() for w in ent[:2] + act[:2])),
                     "summary": extra["summary"], "stocks": sorted(tagged)})
     return sorted(out, key=lambda s: (s["score"], s["latest"]), reverse=True)
@@ -300,7 +316,7 @@ def main(dry, show_all=False):
     if hot:
         from summarize import explain, matters
         ex = explain(hot[:8], MINE)
-        keep = [(s, x) for s, x in zip(hot[:8], ex["items"]) if matters(x, s)][:5]   # no-effect news is not worth a mail
+        keep = [(s, x) for s, x in zip(hot[:8], ex["items"]) if matters(x, s) or "MACRO" in s["kw"]][:5]   # no-effect news is not worth a mail
         hot = [s for s, _ in keep]
         ex = {"items": [x for _, x in keep], "overall": ex["overall"]}
     if not triggers and not hot:
