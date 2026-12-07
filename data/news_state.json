@@ -5,16 +5,6 @@
 },
 "sent": [
 [
-"billion",
-"bitcoin",
-"funds",
-"head",
-"month",
-"near",
-"outflows",
-"worst"
-],
-[
 "交所",
 "保市",
 "入處",
@@ -7647,14 +7637,20 @@
 "量重",
 "點失",
 "點成"
+],
+[
+"before",
+"caution",
+"earnings",
+"ease",
+"fed",
+"meeting",
+"nvidia",
+"prevails",
+"stocks"
 ]
 ],
 "themes": [
-[
-"bitcoin",
-"crash",
-"ether"
-],
 [
 "bitcoin",
 "plunge",
@@ -8112,6 +8108,11 @@
 "台股",
 "輝達",
 "重挫"
+],
+[
+"earnings",
+"fed",
+"nvidia"
 ]
 ]
 }
