@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--fg:#14161a;--mute:#6b7280;--line:#e5e7eb;--up:#d92d20;--down:#12875a;--flat:#6b7280;--accent:#1d4ed8;--chip:#eef2ff}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1014;--card:#181b21;--fg:#eceef2;--mute:#9aa1ad;--line:#272b33;--up:#ff5a4f;--down:#33c48a;--flat:#9aa1ad;--accent:#7ea2ff;--chip:#232a3d}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 -apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;-webkit-text-size-adjust:100%}
+.wrap{max-width:640px;margin:0 auto;padding:12px max(12px,env(safe-area-inset-right)) 40px max(12px,env(safe-area-inset-left))}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 2px 10px;position:sticky;top:0;background:var(--bg);z-index:2}
+h1{font-size:19px;margin:0}
+.sub{color:var(--mute);font-size:12px}
+button{border:0;background:var(--accent);color:#fff;border-radius:999px;padding:8px 14px;font:600 14px inherit}
+button:disabled{opacity:.5}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:10px 0}
+.card h2{font-size:13px;color:var(--mute);margin:0 0 6px;font-weight:600;letter-spacing:.05em}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.nm{min-width:0}
+.nm b{display:block;font-size:16px}
+.nm span{color:var(--mute);font-size:12px}
+.px{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.px b{display:block;font-size:19px}
+.px span{font-size:13px;font-weight:600}
+.up{color:var(--up)}.down{color:var(--down)}.flat{color:var(--flat)}
+.tag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:6px;background:var(--chip);color:var(--accent);margin-left:4px;vertical-align:1px}
+.lim{background:var(--up);color:#fff}.limd{background:var(--down);color:#fff}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+.grid .row:nth-child(2){border-top:0}
+.news .item{padding:10px 0;border-top:1px solid var(--line)}
+.news .item:first-of-type{border-top:0}
+.news a{display:block;color:inherit;text-decoration:none;font-weight:600}
+.news small{display:block;color:var(--mute);font-size:12px;margin-top:2px}
+.news ul{margin:6px 0 0;padding-left:18px;font-size:14px}
+.news li{margin:2px 0}
+.impact{margin-top:6px;font-size:14px;background:var(--chip);border-radius:8px;padding:6px 9px}
+.pred{font-size:13px;background:var(--chip);border-radius:8px;padding:5px 9px;margin:-2px 0 8px}
+.pred .ok{color:var(--down)}.pred .ng{color:var(--up)}
+.grid .pred{grid-column:1/-1}
+.overall{background:var(--chip);border-radius:10px;padding:9px 11px;margin-bottom:6px;font-weight:600;font-size:14px}
+.alert{font-size:13px;border:1px dashed var(--line);border-radius:8px;padding:5px 9px;margin:-2px 0 8px}
+.alert.hit{border-style:solid;border-color:var(--down);color:var(--down);font-weight:600}
+.err{color:var(--up);font-size:12px}
+.empty{color:var(--mute);padding:8px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div><h1>台股看盤</h1><div class="sub" id="upd">載入中…</div></div>
+    <button id="btn" onclick="load()">更新</button>
+  </header>
+  <div class="card"><h2>大盤</h2><div id="idx" class="grid"><div class="empty">載入中…</div></div></div>
+  <div class="card"><h2>我的觀察股 <span class="sub" id="src"></span></h2><div id="watch"><div class="empty">載入中…</div></div></div>
+  <div class="card"><h2>預測成績單 <span class="sub" id="sbu"></span></h2><div id="score"><div class="empty">載入中…</div></div></div>
+  <div class="card"><h2>美股・期貨・加密貨幣</h2><div id="us" class="grid"></div></div>
+  <div class="card news"><h2>新聞（重點與影響，觀察股優先）</h2><div id="news"></div></div>
+  <div class="sub" style="text-align:center;margin-top:14px">台股、台指期即時；美股為最新報價（休市時顯示上一交易日）。紅漲綠跌。不是投資建議。</div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const cls = v => v == null ? 'flat' : v > 0.0001 ? 'up' : v < -0.0001 ? 'down' : 'flat';
+const pct = v => v == null ? '—' : (v > 0 ? '+' : '') + v.toFixed(2) + '%';
+const fmt = (v, d) => v == null ? '—' : Number(v).toLocaleString('zh-TW', {minimumFractionDigits: d, maximumFractionDigits: d});
+const dec = v => v == null ? 2 : v >= 1000 ? 0 : 2;
+let timer = null, warming = false;
+
+function row(name, sub, price, chg, extra) {
+  return `<div class="row"><div class="nm"><b>${esc(name)}${extra || ''}</b><span>${esc(sub || '')}</span></div>` +
+         `<div class="px ${cls(chg)}"><b>${fmt(price, dec(price))}</b><span>${pct(chg)}</span></div></div>`;
+}
+function ago(t) {
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? '剛剛' : m < 60 ? m + ' 分鐘前' : Math.round(m / 60) + ' 小時前';
+}
+function render(s) {
+  const d = JSON.parse(s);
+  $('btn').disabled = false;
+  $('upd').textContent = '更新於 ' + new Date(d.updated).toLocaleTimeString('zh-TW', {hour: '2-digit', minute: '2-digit', second: '2-digit'}) +
+    (d.errors.length ? '（暫時抓不到：' + d.errors.join('、') + '）' : '');
+  const P = d.pred || null;
+  const tierOf = p => p >= 0.7 ? '高' : p >= 0.6 ? '中' : '低';
+  const predLine = (code, x) => {
+    const p = P && P.stocks ? P.stocks[code] : null;
+    if (!p) return '';
+    let s = `今日預測：開盤約 ${fmt(p.open, 2)}${p.err != null ? `（平常誤差 ±${p.err}%）` : ''}`;
+    // 開盤後重算：加上今天的開盤跳空（模型沒看過的 2 年資料：盤前 57~59% → 開盤後 65%）
+    let call = p.call, prob = p.prob, tag = '盤前';
+    if (p.z0 != null && x && x.open && x.prev) {
+      const gap = (x.open / x.prev - 1) * 100, z = p.z0 + p.gw * gap, q = 1 / (1 + Math.exp(-z)), raw = Math.max(q, 1 - q);
+      call = q >= 0.5 ? '收紅' : '收黑'; prob = raw; tag = '開盤後';
+      const C = P.calib, rows = C && (p.hot ? C.hot : C.normal);
+      if (rows) for (let i = 0; i < rows.length; i++) if (raw >= C.edges[i] && raw < C.edges[i + 1] && rows[i] != null) prob = rows[i];
+    }
+    if (call) {
+      const up = call === '收紅';
+      s += `｜收盤（${tag}）<b class="${up ? 'up' : 'down'}">${esc(call)}</b> 過去猜對 ${Math.round(prob * 100)}%（信心${tierOf(prob)}）`;
+      if (tag === '開盤後' && p.call && p.call !== call) s += `，盤前原本猜${esc(p.call)}`;
+      if (p.hot && tag === '盤前') s += '｜熱門股，盤前不準，等開盤';
+      if (x && x.chg != null && x.vol) {
+        const ok = up ? x.chg > 0 : x.chg < 0;
+        s += `｜目前 ${ok ? '<b class="ok">✓ 照預測走</b>' : '<b class="ng">✗ 跟預測相反</b>'}`;
+      }
+    }
+    if (p.rev && p.rev.yoy != null) s += `<br>營收：${+p.rev.month.slice(4)}月年增 ${p.rev.yoy > 0 ? '+' : ''}${p.rev.yoy}%${p.rev.hi12 ? '，創 12 個月新高' : ''}`;
+    return `<div class="pred">${s}</div>`;
+  };
+  const alertLine = x => (d.alerts || []).filter(a => a.code === x.code).map(a => {
+    const down = a.below != null, lvl = down ? a.below : a.above;
+    if (a.done) return `<div class="alert hit">🔔 提醒價 ${fmt(lvl, 2)} 已到價（${esc(String(a.done).slice(5))}，已寄信）</div>`;
+    const gap = x.price != null ? ` ｜ 還差 ${((lvl / x.price - 1) * 100).toFixed(1)}%` : '';
+    return `<div class="alert">🔔 提醒價：${down ? '跌到' : '漲到'} ${fmt(lvl, 2)}${gap}</div>`;
+  }).join('');
+  const idx = (d.index || []).map(x => row(x.name, x.time, x.price, x.chg) +
+    (x.code === 't00' && P && P.index ? `<div class="pred">今日預測：開盤約 ${fmt(P.index.open, 0)}（平常誤差 ±${P.index.err}%）</div>` : ''));
+  if (d.tx) idx.push(row(d.tx.name, d.tx.time ? d.tx.time.replace(/(\d\d)(\d\d)(\d\d)/, '$1:$2:$3') : '', d.tx.price, d.tx.chg));
+  $('idx').innerHTML = idx.join('') || '<div class="empty">暫無資料</div>';
+  $('src').textContent = '（' + d.source + '）';
+  $('watch').innerHTML = (d.watch || []).map(x => {
+    let tag = x.market ? `<span class="tag">${esc(x.market)}</span>` : '';
+    if (x.price != null && x.upLimit && x.price >= x.upLimit) tag += '<span class="tag lim">漲停</span>';
+    if (x.price != null && x.downLimit && x.price <= x.downLimit) tag += '<span class="tag limd">跌停</span>';
+    const sub = x.price == null ? '暫無報價' : `${x.code}｜量 ${fmt(x.vol, 0)} 張｜高 ${fmt(x.high, 2)} 低 ${fmt(x.low, 2)}`;
+    return row(x.name, sub, x.price, x.chg, tag) + alertLine(x) + predLine(x.code, x);
+  }).join('') || '<div class="empty">名單是空的</div>';
+  const S = d.score;
+  if (S) {
+    const line = (name, sub, val, c) => `<div class="row"><div class="nm"><b>${esc(name)}</b><span>${sub}</span></div>` +
+      `<div class="px ${c || ''}"><b>${esc(val)}</b></div></div>`;
+    const sc = [];
+    const o = S.open && S.open.all;
+    if (o) sc.push(line('開盤價估計', `直接猜平盤誤差 ${o.mae_flat}%｜${o.better_pct}% 的日子比猜平盤準（${o.n} 次）`, `誤差 ${o.mae_model}%`));
+    const dr = S.direction || {};
+    if (dr.all && dr.all.n) sc.push(line('收盤方向（收紅／收黑）',
+      `最近 20 次 ${dr.last20.pct}%｜標信心中高 ${dr.conf_mid_high.hit}/${dr.conf_mid_high.n}` + (dr.last20.pct < 55 || dr.all.pct < 55 ? '｜<b class="up">低於 55%，暫停給方向</b>' : ''),
+      `${dr.all.pct}%（${dr.all.hit}/${dr.all.n}）`));
+    const nw = S.news && S.news.all;
+    if (nw && nw.n) sc.push(line('新聞偏多／偏空', `當天收盤照新聞方向走的比例`, `${nw.pct}%（${nw.hit}/${nw.n}）`));
+    (S.accounts || []).forEach(a => sc.push(line(a.name, `${esc(a.start)} 起` + (a.etf0050_pct != null ? `｜同期抱 0050 ${a.etf0050_pct > 0 ? '+' : ''}${a.etf0050_pct}%` : ''),
+      `${a.ret_pct > 0 ? '+' : ''}${a.ret_pct}%`, cls(a.ret_pct))));
+    $('score').innerHTML = sc.join('') || '<div class="empty">還沒有資料</div>';
+    $('sbu').textContent = '（' + (S.since || '') + ' 起，' + (S.updated || '').slice(5) + ' 更新）';
+  } else {
+    $('score').innerHTML = '<div class="empty">還沒有資料</div>';
+  }
+  $('us').innerHTML = (d.us || []).map(x => row(x.name, x.stale ? '上一交易日' : '', x.price, x.chg)).join('');
+  const overall = d.overall ? `<div class="overall">${esc(d.overall)}</div>` : '';
+  $('news').innerHTML = overall + ((d.news || []).map(n => {
+    const link = /^https:\/\//.test(n.link) ? n.link : '#';
+    const mine = n.mine && n.mine.length ? `<span class="tag">${esc(n.mine.join('、'))}</span> ` : '';
+    const pts = (n.points && n.points.length ? n.points : n.summary || []).slice(0, 3)
+      .map(p => `<li>${esc(p)}</li>`).join('');
+    const dirCls = n.dir === '偏多' ? 'up' : n.dir === '偏空' ? 'down' : 'flat';
+    const imp = n.impact ? `<div class="impact"><b class="${dirCls}">${esc(n.dir || '中性')}</b> ${esc(n.impact)}</div>` : '';
+    return `<div class="item"><a href="${esc(link)}" target="_blank" rel="noopener">${mine}${esc(n.title)}</a>` +
+           `<small>${esc(n.src)}・${ago(n.t)}</small>${pts ? `<ul>${pts}</ul>` : ''}${imp}</div>`;
+  }).join('') || '<div class="empty">暫無新聞</div>');
+  schedule();
+  if (d.aiPending && !warming) {                       // 新聞重點在背景產生，好了再更新一次
+    warming = true;
+    google.script.run.withSuccessHandler(() => load()).withFailureHandler(() => {}).warmNotes();
+    setTimeout(() => { warming = false; }, 300000);
+  }
+}
+function fail(e) {
+  $('btn').disabled = false;
+  $('upd').innerHTML = '<span class="err">更新失敗，稍後自動重試</span>';
+  schedule();
+}
+function schedule() {
+  clearTimeout(timer);
+  const t = new Date(Date.now() + 8 * 3600 * 1000), hm = t.getUTCHours() * 100 + t.getUTCMinutes(), wd = t.getUTCDay();
+  const trading = wd >= 1 && wd <= 5 && hm >= 845 && hm < 1345;
+  if (!document.hidden) timer = setTimeout(load, trading ? 20000 : 60000);   // 盤中 20 秒、其他時間 1 分鐘
+}
+function load() {
+  $('btn').disabled = true;
+  google.script.run.withSuccessHandler(render).withFailureHandler(fail).getData();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); else clearTimeout(timer); });
+load();
+</script>
+</body>
+</html>
