@@ -103,7 +103,8 @@ def build():
     picks = sorted(picks, key=lambda x: -x["r20"])[:TOP]
     return {"date": day, "updated": datetime.now(TPE).strftime("%Y-%m-%d %H:%M"), "universe": len(uni),
             "rule": "成交值≥1億、收盤>20日線>60日線、近60日上漲、最新月營收年增>0，依近20日漲幅取前10",
-            "note": "照公開規則自動篩選的結果，不是投資建議，也不保證會漲。", "sectors": sec, "picks": picks}
+            "note": ("照公開規則自動篩選的結果，不是投資建議，也不保證會漲。回測 2022–2026：選出後抱 20 個交易日，"
+                     "平均比一般股票多賺約 1.9%，但沒有穩定贏過 0050，回檔也比 0050 深"), "sectors": sec, "picks": picks}
 
 
 def log(t):
