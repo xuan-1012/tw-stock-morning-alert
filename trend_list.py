@@ -101,6 +101,18 @@ def build():
         picks.append({"code": k, "name": nm, "industry": ind, "close": float(last[k]), "r20": round(float(r20[k]), 1),
                       "r60": round(float(r60[k]), 1), "yoy": f.get("yoy"), "rev_month": f.get("month"), "tags": tags})
     picks = sorted(picks, key=lambda x: -x["r20"])[:TOP]
+    try:                                               # same keyword tone as S4 / research/news_revenue_check.py
+        import news_tone
+        sess = list(c.index)
+        lo = datetime.fromisoformat(sess[-5]).replace(hour=13, minute=30, tzinfo=TPE) - timedelta(days=1)
+        sc, n = news_tone.scores(int(lo.timestamp()), int(datetime.now(TPE).timestamp()))
+        for p in picks:
+            if sc.get(p["code"], 0) > 0:
+                p["tags"].append("近期新聞偏多")
+            elif sc.get(p["code"], 0) < 0:
+                p["tags"].append("近期新聞偏空")
+    except Exception as e:                              # noqa: BLE001
+        print("新聞判斷失敗：", e)
     return {"date": day, "updated": datetime.now(TPE).strftime("%Y-%m-%d %H:%M"), "universe": len(uni),
             "rule": "成交值≥1億、收盤>20日線>60日線、近60日上漲、最新月營收年增>0，依近20日漲幅取前10",
             "note": ("照公開規則自動篩選的結果，不是投資建議，也不保證會漲。回測 2022–2026：選出後抱 20 個交易日，"
