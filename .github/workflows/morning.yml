@@ -45,7 +45,10 @@ jobs:
           git diff --cached --quiet || (git commit -m "morning alert sent $(TZ=Asia/Taipei date +%F)" && git pull --rebase && git push)
       - name: Health check (mails only when something is missing)
         if: always()
-        run: python health.py morning
+        run: |
+          python health.py morning
+          git add data/health_sent.txt 2>/dev/null || true
+          git diff --cached --quiet || (git commit -q -m "health alert sent" && git pull -q --rebase && git push -q)
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}

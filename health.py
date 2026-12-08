@@ -85,6 +85,18 @@ def main():
     if not problems:
         print(f"{today} {mode}：一切正常")
         return
+    now = datetime.now(TPE)
+    # each run is triggered twice (main + backup): only the backup or a later run raises the alarm,
+    # and only once a day per mode (data/health_sent.txt)
+    early = (mode == "morning" and now.hour * 60 + now.minute < 6 * 60) or \
+        (mode == "evening" and now.hour * 60 + now.minute < 15 * 60 + 45)
+    if early and "--dry-run" not in sys.argv:
+        print("首次執行發現問題，等備援那一次再確認：", problems)
+        return
+    sent = read("health_sent.txt") or ""
+    if f"{today} {mode}" in sent:
+        print("今天已經通知過：", problems)
+        return
     body = [f"系統健康檢查｜{today}（{'開盤前' if mode == 'morning' else '收盤後'}）", "", "**【有問題的地方】**"]
     body += [f"**● {p}**" for p in problems]
     body += ["", "這封信是自動檢查寄的，只有出問題才會寄。跟 Claude 說「系統異常」，它會去查原因。"]
@@ -93,6 +105,8 @@ def main():
         return
     from notify import send
     send(f"【系統異常】{len(problems)} 個問題｜{today}", "\n".join(body))
+    with open(os.path.join(DATA, "health_sent.txt"), "w", encoding="utf-8") as f:
+        f.write((sent + "\n" if sent else "") + f"{today} {mode}")
 
 
 if __name__ == "__main__":
