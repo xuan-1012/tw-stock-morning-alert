@@ -113,6 +113,37 @@ def account(name, path):
             "curve": [{"day": x["day"], "equity": x["equity"]} for x in h]}
 
 
+def trend_block(hold=5):
+    """The daily trend list (trend_list.py): average return `hold` sessions later vs 0050 over the same days."""
+    f = os.path.join(DATA, "trend_log.csv")
+    if not os.path.exists(f):
+        return None
+    with open(f, encoding="utf-8") as fh:
+        log = list(csv.DictReader(fh))
+    days = sorted(x[:8] for x in os.listdir(os.path.join(DATA, "market")) if x.endswith(".csv"))
+    days = [f"{d[:4]}-{d[4:6]}-{d[6:]}" for d in days]
+    rets, base, n_days = [], [], 0
+    for d in sorted({r["date"] for r in log}):
+        if d not in days or days.index(d) + hold >= len(days):
+            continue
+        later = days[days.index(d) + hold]
+        e0, e1 = close_of("0050", d), close_of("0050", later)
+        got = []
+        for r in (x for x in log if x["date"] == d):
+            c1 = close_of(r["code"], later)
+            if c1 and num(r["close"]):
+                got.append((c1 / num(r["close"]) - 1) * 100)
+        if got and e0 and e1:
+            n_days += 1
+            rets.append(sum(got) / len(got))
+            base.append((e1 / e0 - 1) * 100)
+    if not rets:
+        return {"days": 0, "hold": hold}
+    avg, b = sum(rets) / len(rets), sum(base) / len(base)
+    return {"days": n_days, "hold": hold, "avg_pct": round(avg, 2), "etf0050_pct": round(b, 2),
+            "beat_days": sum(1 for x, y in zip(rets, base) if x > y)}
+
+
 def build():
     rs = [r for r in rows() if r["close"] is not None]
     dates = sorted({r["date"] for r in rs})
@@ -140,6 +171,7 @@ def build():
         "accounts": [x for x in (account("S2 大盤過濾突破（Claude 模擬）", os.path.join(DATA, "claude_account.json")),
                                  account("S3 月營收動能（Claude 模擬）", os.path.join(DATA, "s3_account.json")),
                                  account("你的條件單（模擬）", os.path.join(DATA, "user_paper.json"))) if x],
+        "trend_list": trend_block(),
         "by_day": by_day,
     }
     return sb
@@ -164,6 +196,10 @@ def text(sb):
     n = sb["news"]["all"]
     if n["n"]:
         L.append(f"  新聞偏多／偏空：{n['hit']}/{n['n']} 照方向走（{n['pct']}%）")
+    tl = sb.get("trend_list") or {}
+    if tl.get("days"):
+        L.append(f"  趨勢清單：選出後 {tl['hold']} 個交易日平均 {tl['avg_pct']:+.2f}%，同期 0050 {tl['etf0050_pct']:+.2f}%；"
+                 f"{tl['beat_days']}/{tl['days']} 天贏 0050")
     for a in sb["accounts"]:
         b = f"，同期抱 0050 {a['etf0050_pct']:+.2f}%" if a["etf0050_pct"] is not None else ""
         L.append(f"  {a['name']}：{a['start']} 起 {a['ret_pct']:+.2f}%{b}")

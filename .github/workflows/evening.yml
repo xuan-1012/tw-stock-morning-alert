@@ -36,6 +36,9 @@ jobs:
           MAIL_TO: ${{ secrets.MAIL_TO }}
           WATCH_CODES: ${{ vars.WATCH_CODES || '2327,4909' }}
           ACCOUNT_SIZE: ${{ vars.ACCOUNT_SIZE }}
+      - name: Trend list (rule-based screen, not advice)
+        run: python trend_list.py
+        continue-on-error: true
       - name: Prediction scoreboard
         run: python scoreboard.py $([ "$(TZ=Asia/Taipei date +%u)" = 5 ] && echo --mail)   # mailed on Fridays
         env:
