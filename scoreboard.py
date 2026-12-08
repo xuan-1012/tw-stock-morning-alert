@@ -137,7 +137,7 @@ def build():
         "after_open": {"model": rate([after_open_hit(r) for r in rs]), "gap_rule": rate([gap_rule_hit(r) for r in rs])},
         "news": {"all": rate([news_hit(r) for r in rs]),
                  "by_code": {c: rate([news_hit(r) for r in rs if r["code"] == c]) for c in sorted({r["code"] for r in rs})}},
-        "accounts": [x for x in (account("S2 夜盤＋技術面（Claude 模擬）", os.path.join(DATA, "claude_account.json")),
+        "accounts": [x for x in (account("S2 大盤過濾突破（Claude 模擬）", os.path.join(DATA, "claude_account.json")),
                                  account("S3 月營收動能（Claude 模擬）", os.path.join(DATA, "s3_account.json"))) if x],
         "by_day": by_day,
     }
