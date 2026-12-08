@@ -47,6 +47,25 @@ def quotes(codes):
                                    "high": num(x.get("h")), "open": num(x.get("o")), "prev": num(x.get("y"))}
         except Exception as e:                         # noqa: BLE001
             print(f"報價失敗（{ex}）：", e)
+    for c in [c for c in codes if c not in out]:       # backup: Yahoo (TWSE MIS sometimes blocks cloud servers)
+        for suf in (".TW", ".TWO"):
+            try:
+                m = get_json(f"https://query1.finance.yahoo.com/v8/finance/chart/{c}{suf}?range=1d&interval=5m", 20)
+                r = m["chart"]["result"][0]
+                meta, q = r["meta"], r["indicators"]["quote"][0]
+                if datetime.fromtimestamp(meta["regularMarketTime"], TPE).strftime("%Y%m%d") != today:
+                    break                              # no session today (holiday) or stale
+                lows = [x for x in q.get("low") or [] if x]
+                highs = [x for x in q.get("high") or [] if x]
+                opens = [x for x in q.get("open") or [] if x]
+                rd = lambda x: round(x, 2) if x is not None else None
+                out[c] = {"name": "", "last": rd(meta.get("regularMarketPrice")), "low": rd(min(lows)) if lows else None,
+                          "high": rd(max(highs)) if highs else None, "open": rd(opens[0]) if opens else None,
+                          "prev": rd(meta.get("chartPreviousClose") or meta.get("previousClose"))}
+                print(f"{c} 用 Yahoo 備援報價")
+                break
+            except Exception:                          # noqa: BLE001
+                continue
     return out
 
 
