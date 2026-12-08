@@ -111,6 +111,25 @@ function scoreboard_() {
   }
 }
 
+/** 每日趨勢清單（雲端 data/trend_list.json，收盤後由 trend_list.py 更新）。讀不到就回 null。 */
+function trendList_() {
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('trend');
+  if (hit) return JSON.parse(hit);
+  const token = PropertiesService.getScriptProperties().getProperty('GITHUB_TOKEN');
+  if (!token) return null;
+  try {
+    const r = UrlFetchApp.fetch('https://api.github.com/repos/' + REPO + '/contents/data/trend_list.json', {
+      headers: {Authorization: 'Bearer ' + token, Accept: 'application/vnd.github.raw'}, muteHttpExceptions: true});
+    if (r.getResponseCode() !== 200) return null;
+    const t = JSON.parse(r.getContentText());
+    cache.put('trend', JSON.stringify(t), 1800);
+    return t;
+  } catch (e) {
+    return null;
+  }
+}
+
 function num_(v) {
   const n = parseFloat(v);
   return isFinite(n) ? n : null;
@@ -338,6 +357,7 @@ function getData() {
   } catch (e) {}
   try { out.alerts = priceAlerts_(); } catch (e) { out.alerts = []; }
   try { out.score = scoreboard_(); } catch (e) { out.score = null; }
+  try { out.trend = trendList_(); } catch (e) { out.trend = null; }
   try { out.us = usQuotes_(); } catch (e) { out.errors.push('美股'); out.us = []; }
   try { out.news = news_(out.watch.map(x => x.name).filter(n => n && !/^\d+$/.test(n))); } catch (e) { out.errors.push('新聞'); out.news = []; }
   try {

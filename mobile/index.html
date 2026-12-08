@@ -61,11 +61,15 @@ button:disabled{opacity:.5}
   <div class="card"><h2>到價提醒／模擬條件單</h2><div id="alerts"><div class="empty">載入中…</div></div>
     <div class="af"><input id="ac" inputmode="numeric" placeholder="代號"><select id="ad"><option value="below">跌到</option><option value="above">漲到</option></select><input id="ap" inputmode="decimal" placeholder="價格"><select id="aa"><option value="notify">只通知</option><option value="buy">模擬買進</option><option value="sell">模擬賣出</option></select><input id="as" inputmode="numeric" placeholder="股數"><button id="ab" onclick="addAlert()">新增</button></div>
     <div class="sub" id="amsg" style="margin-top:6px">碰到價位就寄信；選模擬買進／賣出會在「你的條件單（模擬）」帳戶成交。沒有接券商，不是真的下單。</div></div>
+  <div class="card"><h2>今日趨勢清單 <span class="sub" id="tlu"></span></h2><div id="trend"><div class="empty">載入中…</div></div></div>
   <div class="card"><h2>預測成績單 <span class="sub" id="sbu"></span></h2><div id="score"><div class="empty">載入中…</div></div></div>
   <div class="card"><h2>美股・期貨・加密貨幣</h2><div id="us" class="grid"></div></div>
   <div class="card news"><h2>新聞（重點與影響，觀察股優先）</h2><div id="news"></div></div>
   <div class="sub" style="text-align:center;margin-top:14px">台股、台指期即時；美股為最新報價（休市時顯示上一交易日）。紅漲綠跌。不是投資建議。</div>
 </div>
+<script>
+window.onerror = function (m, src, l, c) { var u = document.getElementById('upd'); if (u) u.textContent = '錯誤：' + m + ' @' + l + ':' + c; };
+</script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -143,6 +147,18 @@ function render(s) {
     return `<div class="row"><div class="nm"><b>${esc(a.code)} ${esc(nameOf(a.code))}｜${dw} ${fmt(lvl, 2)}</b><span>${esc(act)}｜${esc(st)}</span></div>` +
       `<button class="del" onclick="delAlert('${esc(a.key || '')}')">刪除</button></div>`;
   }).join('') || '<div class="empty">還沒有設定，在下面新增</div>';
+  const T = d.trend;
+  if (T) {
+    const secs = (T.sectors || []).map(s => `<span class="tag">${esc(s.name)} ${s.r20_median > 0 ? '+' : ''}${s.r20_median}%</span>`).join(' ');
+    const ps = (T.picks || []).map(p => `<div class="row"><div class="nm"><b>${esc(p.code)} ${esc(p.name)}${(p.tags || []).map(t => `<span class="tag${t === '短線過熱' ? ' lim' : ''}">${esc(t)}</span>`).join('')}</b>` +
+      `<span>${esc(p.industry || '')}｜近 60 日 ${p.r60 > 0 ? '+' : ''}${p.r60}%｜營收年增 ${p.yoy > 0 ? '+' : ''}${Math.round(p.yoy)}%</span></div>` +
+      `<div class="px ${cls(p.r20)}"><b>${fmt(p.close, dec(p.close))}</b><span>20 日 ${p.r20 > 0 ? '+' : ''}${p.r20}%</span></div></div>`).join('');
+    $('trend').innerHTML = (secs ? `<div class="pred">最強族群（近 20 日漲幅中位數）：${secs}</div>` : '') + (ps || '<div class="empty">今天沒有股票符合條件</div>') +
+      `<div class="sub" style="margin-top:6px">規則：${esc(T.rule)}。${esc(T.note)}</div>`;
+    $('tlu').textContent = '（' + (T.date || '').slice(5) + ' 收盤）';
+  } else {
+    $('trend').innerHTML = '<div class="empty">還沒有資料</div>';
+  }
   const S = d.score;
   if (S) {
     const line = (name, sub, val, c) => `<div class="row"><div class="nm"><b>${esc(name)}</b><span>${sub}</span></div>` +
@@ -168,7 +184,7 @@ function render(s) {
   $('us').innerHTML = (d.us || []).map(x => row(x.name, x.stale ? '上一交易日' : '', x.price, x.chg)).join('');
   const overall = d.overall ? `<div class="overall">${esc(d.overall)}</div>` : '';
   $('news').innerHTML = overall + ((d.news || []).map(n => {
-    const link = /^https:\/\//.test(n.link) ? n.link : '#';
+    const link = String(n.link || '').indexOf('https:' + '/' + '/') === 0 ? n.link : '#';   // Apps Script strips text after two slashes, so no literal double slash here
     const mine = n.mine && n.mine.length ? `<span class="tag">${esc(n.mine.join('、'))}</span> ` : '';
     const pts = (n.points && n.points.length ? n.points : n.summary || []).slice(0, 3)
       .map(p => `<li>${esc(p)}</li>`).join('');
