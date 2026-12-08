@@ -82,6 +82,7 @@ function priceAlerts_() {
       headers: {Authorization: 'Bearer ' + token, Accept: 'application/vnd.github.raw'}, muteHttpExceptions: true});
     if (r.getResponseCode() !== 200) return [];
     const a = JSON.parse(r.getContentText());
+    a.forEach(x => { x.key = alertKey_(x); });
     cache.put('alerts', JSON.stringify(a), 300);       // 5 分鐘重讀一次
     return a;
   } catch (e) {
@@ -354,4 +355,87 @@ function getData() {
   const s = JSON.stringify(out);
   cache.put('data', s, 15);
   return s;
+}
+
+
+/** ===== 到價提醒／模擬條件單：手機版自己新增、刪除，寫回 GitHub 的 data/price_alerts.json ===== */
+function alertKey_(a) {
+  return a.id || (a.code + '-' + (a.below != null ? 'b' + a.below : 'a' + a.above));
+}
+
+function ghFile_(path) {
+  const token = PropertiesService.getScriptProperties().getProperty('GITHUB_TOKEN');
+  if (!token) throw new Error('沒有設定 GITHUB_TOKEN');
+  const r = UrlFetchApp.fetch('https://api.github.com/repos/' + REPO + '/contents/' + path, {
+    headers: {Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json'}, muteHttpExceptions: true});
+  if (r.getResponseCode() === 404) return {sha: null, data: []};
+  if (r.getResponseCode() !== 200) throw new Error('讀取失敗（' + r.getResponseCode() + '）');
+  const j = JSON.parse(r.getContentText());
+  const b64 = j.content.split(String.fromCharCode(10)).join('');
+  return {sha: j.sha, data: JSON.parse(Utilities.newBlob(Utilities.base64Decode(b64)).getDataAsString('UTF-8'))};
+}
+
+function ghSave_(path, data, sha, msg) {
+  const token = PropertiesService.getScriptProperties().getProperty('GITHUB_TOKEN');
+  const body = {message: msg, content: Utilities.base64Encode(JSON.stringify(data, null, 2), Utilities.Charset.UTF_8)};
+  if (sha) body.sha = sha;
+  const r = UrlFetchApp.fetch('https://api.github.com/repos/' + REPO + '/contents/' + path, {
+    method: 'put', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true,
+    headers: {Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json'}});
+  const c = r.getResponseCode();
+  if (c === 403 || c === 404) throw new Error('GitHub 權杖還沒有寫入權限（' + c + '），請照 Claude 給的步驟開權限');
+  if (c === 409) throw new Error('剛好有別的程式在改這份清單，請再按一次');
+  if (c !== 200 && c !== 201) throw new Error('寫入失敗（' + c + '）');
+}
+
+function tickOf_(p, code) {
+  if (code.indexOf('00') === 0) return p < 50 ? 0.01 : 0.05;
+  return p < 10 ? 0.01 : p < 50 ? 0.05 : p < 100 ? 0.1 : p < 500 ? 0.5 : p < 1000 ? 1 : 5;
+}
+
+function clearAlertCache_() {
+  const cache = CacheService.getScriptCache();
+  cache.remove('alerts');
+  cache.remove('data');
+}
+
+/** 手機版「新增」按鈕。o = {code, dir: below|above, price, action: notify|buy|sell, shares} */
+function saveAlert(o) {
+  try {
+    const code = String(o.code || '').trim().toUpperCase();
+    if (!/^[0-9]{4,6}[A-Z]?$/.test(code)) return {ok: false, msg: '股票代號不對（例如 1802）'};
+    let price = Number(o.price);
+    if (!(price > 0)) return {ok: false, msg: '價格要大於 0'};
+    const t = tickOf_(price, code);
+    price = Math.round(Math.round(price / t) * t * 100) / 100;      // 取到市場上真的會出現的價位
+    const action = ['notify', 'buy', 'sell'].indexOf(o.action) >= 0 ? o.action : 'notify';
+    const shares = Math.floor(Number(o.shares) || 0);
+    if (action !== 'notify' && !(shares > 0 && shares <= 1000000)) return {ok: false, msg: '模擬買賣要填股數（1 股以上）'};
+    const f = ghFile_('data/price_alerts.json');
+    const a = {id: 'a' + Date.now(), code: code, action: action, done: '',
+               created: Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm')};
+    if (o.dir === 'above') a.above = price; else a.below = price;
+    if (action !== 'notify') a.shares = shares;
+    f.data.push(a);
+    ghSave_('data/price_alerts.json', f.data, f.sha, 'Price alert set on the phone: ' + code);
+    clearAlertCache_();
+    return {ok: true, msg: '已設定：' + code + (o.dir === 'above' ? ' 漲到 ' : ' 跌到 ') + price +
+            (action === 'notify' ? ' 通知' : (action === 'buy' ? ' 模擬買進 ' : ' 模擬賣出 ') + shares + ' 股')};
+  } catch (e) {
+    return {ok: false, msg: String(e.message || e)};
+  }
+}
+
+/** 手機版「刪除」按鈕。 */
+function removeAlert(key) {
+  try {
+    const f = ghFile_('data/price_alerts.json');
+    const left = f.data.filter(a => alertKey_(a) !== key);
+    if (left.length === f.data.length) return {ok: false, msg: '找不到這個設定（可能已經刪掉了）'};
+    ghSave_('data/price_alerts.json', left, f.sha, 'Price alert removed on the phone');
+    clearAlertCache_();
+    return {ok: true, msg: '已刪除'};
+  } catch (e) {
+    return {ok: false, msg: String(e.message || e)};
+  }
 }

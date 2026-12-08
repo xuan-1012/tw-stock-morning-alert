@@ -138,7 +138,8 @@ def build():
         "news": {"all": rate([news_hit(r) for r in rs]),
                  "by_code": {c: rate([news_hit(r) for r in rs if r["code"] == c]) for c in sorted({r["code"] for r in rs})}},
         "accounts": [x for x in (account("S2 大盤過濾突破（Claude 模擬）", os.path.join(DATA, "claude_account.json")),
-                                 account("S3 月營收動能（Claude 模擬）", os.path.join(DATA, "s3_account.json"))) if x],
+                                 account("S3 月營收動能（Claude 模擬）", os.path.join(DATA, "s3_account.json")),
+                                 account("你的條件單（模擬）", os.path.join(DATA, "user_paper.json"))) if x],
         "by_day": by_day,
     }
     return sb

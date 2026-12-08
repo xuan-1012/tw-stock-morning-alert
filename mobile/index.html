@@ -42,6 +42,10 @@ button:disabled{opacity:.5}
 .overall{background:var(--chip);border-radius:10px;padding:9px 11px;margin-bottom:6px;font-weight:600;font-size:14px}
 .alert{font-size:13px;border:1px dashed var(--line);border-radius:8px;padding:5px 9px;margin:-2px 0 8px}
 .alert.hit{border-style:solid;border-color:var(--down);color:var(--down);font-weight:600}
+.af{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.af input,.af select{font:inherit;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);min-width:0}
+.af input{width:5.6em}
+.del{background:none;color:var(--mute);border:1px solid var(--line);padding:4px 10px;font-weight:400}
 .err{color:var(--up);font-size:12px}
 .empty{color:var(--mute);padding:8px 0}
 </style>
@@ -54,6 +58,9 @@ button:disabled{opacity:.5}
   </header>
   <div class="card"><h2>大盤</h2><div id="idx" class="grid"><div class="empty">載入中…</div></div></div>
   <div class="card"><h2>我的觀察股 <span class="sub" id="src"></span></h2><div id="watch"><div class="empty">載入中…</div></div></div>
+  <div class="card"><h2>到價提醒／模擬條件單</h2><div id="alerts"><div class="empty">載入中…</div></div>
+    <div class="af"><input id="ac" inputmode="numeric" placeholder="代號"><select id="ad"><option value="below">跌到</option><option value="above">漲到</option></select><input id="ap" inputmode="decimal" placeholder="價格"><select id="aa"><option value="notify">只通知</option><option value="buy">模擬買進</option><option value="sell">模擬賣出</option></select><input id="as" inputmode="numeric" placeholder="股數"><button id="ab" onclick="addAlert()">新增</button></div>
+    <div class="sub" id="amsg" style="margin-top:6px">碰到價位就寄信；選模擬買進／賣出會在「你的條件單（模擬）」帳戶成交。沒有接券商，不是真的下單。</div></div>
   <div class="card"><h2>預測成績單 <span class="sub" id="sbu"></span></h2><div id="score"><div class="empty">載入中…</div></div></div>
   <div class="card"><h2>美股・期貨・加密貨幣</h2><div id="us" class="grid"></div></div>
   <div class="card news"><h2>新聞（重點與影響，觀察股優先）</h2><div id="news"></div></div>
@@ -126,6 +133,16 @@ function render(s) {
     const sub = x.price == null ? '暫無報價' : `${x.code}｜量 ${fmt(x.vol, 0)} 張｜高 ${fmt(x.high, 2)} 低 ${fmt(x.low, 2)}`;
     return row(x.name, sub, x.price, x.chg, tag) + alertLine(x) + predLine(x.code, x);
   }).join('') || '<div class="empty">名單是空的</div>';
+  const AW = {notify: '通知', buy: '模擬買進', sell: '模擬賣出'};
+  const nameOf = c => ((d.watch || []).find(w => w.code === c) || {}).name || '';
+  const AL = (d.alerts || []).filter(a => !a.done).concat((d.alerts || []).filter(a => a.done).slice(-5).reverse());
+  $('alerts').innerHTML = AL.map(a => {
+    const lvl = a.below != null ? a.below : a.above, dw = a.below != null ? '跌到' : '漲到';
+    const act = AW[a.action || 'notify'] + (a.shares ? ` ${Number(a.shares).toLocaleString('zh-TW')} 股` : '');
+    const st = !a.done ? '等待中' : a.filled ? `已成交 ${a.filled.price}（${String(a.done).slice(5)}）` : a.rejected ? `沒成交：${a.rejected}` : `已通知（${String(a.done).slice(5)}）`;
+    return `<div class="row"><div class="nm"><b>${esc(a.code)} ${esc(nameOf(a.code))}｜${dw} ${fmt(lvl, 2)}</b><span>${esc(act)}｜${esc(st)}</span></div>` +
+      `<button class="del" onclick="delAlert('${esc(a.key || '')}')">刪除</button></div>`;
+  }).join('') || '<div class="empty">還沒有設定，在下面新增</div>';
   const S = d.score;
   if (S) {
     const line = (name, sub, val, c) => `<div class="row"><div class="nm"><b>${esc(name)}</b><span>${sub}</span></div>` +
@@ -166,6 +183,21 @@ function render(s) {
     google.script.run.withSuccessHandler(() => load()).withFailureHandler(() => {}).warmNotes();
     setTimeout(() => { warming = false; }, 300000);
   }
+}
+function addAlert() {
+  const o = {code: $('ac').value, dir: $('ad').value, price: $('ap').value, action: $('aa').value, shares: $('as').value};
+  $('ab').disabled = true;
+  $('amsg').textContent = '儲存中…';
+  google.script.run.withSuccessHandler(r => {
+    $('ab').disabled = false;
+    $('amsg').textContent = r.msg;
+    if (r.ok) { $('ac').value = ''; $('ap').value = ''; $('as').value = ''; load(); }
+  }).withFailureHandler(e => { $('ab').disabled = false; $('amsg').textContent = '儲存失敗：' + e.message; }).saveAlert(o);
+}
+function delAlert(k) {
+  $('amsg').textContent = '刪除中…';
+  google.script.run.withSuccessHandler(r => { $('amsg').textContent = r.msg; if (r.ok) load(); })
+    .withFailureHandler(e => { $('amsg').textContent = '刪除失敗：' + e.message; }).removeAlert(k);
 }
 function fail(e) {
   $('btn').disabled = false;
