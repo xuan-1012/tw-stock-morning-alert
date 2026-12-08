@@ -43,3 +43,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/morning_sent.txt data/morning_pred.json data/pred_log.csv 2>/dev/null || true
           git diff --cached --quiet || (git commit -m "morning alert sent $(TZ=Asia/Taipei date +%F)" && git pull --rebase && git push)
+      - name: Health check (mails only when something is missing)
+        if: always()
+        run: python health.py morning
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
