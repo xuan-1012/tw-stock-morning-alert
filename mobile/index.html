@@ -137,6 +137,8 @@ function render(s) {
     if (dr.all && dr.all.n) sc.push(line('收盤方向（收紅／收黑）',
       `最近 20 次 ${dr.last20.pct}%｜標信心中高 ${dr.conf_mid_high.hit}/${dr.conf_mid_high.n}` + (dr.last20.pct < 55 || dr.all.pct < 55 ? '｜<b class="up">低於 55%，暫停給方向</b>' : ''),
       `${dr.all.pct}%（${dr.all.hit}/${dr.all.n}）`));
+    const ao = S.after_open || {}, gr = ao.gap_rule, am = ao.model;
+    if (gr && gr.n) sc.push(line('開盤後方向（開高猜紅、開低猜黑）', (am && am.n ? `手機版開盤後重算 ${am.pct}%（${am.hit}/${am.n}）｜` : '') + '9 點開盤後才知道', `${gr.pct}%（${gr.hit}/${gr.n}）`));
     const nw = S.news && S.news.all;
     if (nw && nw.n) sc.push(line('新聞偏多／偏空', `當天收盤照新聞方向走的比例`, `${nw.pct}%（${nw.hit}/${nw.n}）`));
     (S.accounts || []).forEach(a => sc.push(line(a.name, `${esc(a.start)} 起` + (a.etf0050_pct != null ? `｜同期抱 0050 ${a.etf0050_pct > 0 ? '+' : ''}${a.etf0050_pct}%` : ''),
