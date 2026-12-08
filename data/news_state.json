@@ -3,19 +3,6 @@
 "ref": {},
 "sent": [
 [
-"$38",
-"000",
-"analyst",
-"bitcoin",
-"crash",
-"partners",
-"proposes",
-"tariffs",
-"trading",
-"trump",
-"warns"
-],
-[
 "days",
 "kioxia",
 "nvidia",
@@ -7666,13 +7653,23 @@
 "達股",
 "集體",
 "體提"
+],
+[
+"chair",
+"conference",
+"decision",
+"fed",
+"holds",
+"interest",
+"latest",
+"live",
+"news",
+"rate",
+"warsh",
+"watch"
 ]
 ],
 "themes": [
-[
-"openai",
-"營收"
-],
 [
 "台股",
 "回歸",
@@ -8108,6 +8105,11 @@
 [
 "暴跌",
 "輝達"
+],
+[
+"MACRO",
+"利率",
+"2026-12-09"
 ]
 ]
 }
