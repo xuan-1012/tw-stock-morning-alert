@@ -37,7 +37,11 @@ jobs:
           WATCH_CODES: ${{ vars.WATCH_CODES || '2327,4909' }}
           ACCOUNT_SIZE: ${{ vars.ACCOUNT_SIZE }}
       - name: Prediction scoreboard
-        run: python scoreboard.py
+        run: python scoreboard.py $([ "$(TZ=Asia/Taipei date +%u)" = 5 ] && echo --mail)   # mailed on Fridays
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
         continue-on-error: true      # the report already went out; a scoreboard failure must not block saving data
       - name: Save today's market data
         run: |

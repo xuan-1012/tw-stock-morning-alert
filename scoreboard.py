@@ -29,7 +29,7 @@ def rows():
     with open(os.path.join(DATA, "pred_log.csv"), encoding="utf-8") as f:
         out = []
         for r in csv.DictReader(f):
-            for k in ("prev", "open_est", "prob", "open", "high", "low", "close"):
+            for k in ("prev", "open_est", "prob", "open", "high", "low", "close", "z0", "gw"):
                 r[k] = num(r.get(k))
             out.append(r)
     return sorted(out, key=lambda r: (r["date"], r["code"]))
@@ -44,6 +44,21 @@ def direction_hit(r):
     if not r.get("call") or r["close"] is None or r["prev"] is None or r["close"] == r["prev"]:
         return None
     return (r["call"] == "收紅") == (r["close"] > r["prev"])
+
+
+def after_open_hit(r):
+    """The phone's after-09:00 call: the morning model re-scored with today's opening gap (needs z0/gw in the log)."""
+    if r.get("z0") is None or r.get("gw") is None or not r["open"] or not r["prev"] or r["close"] is None             or r["close"] == r["prev"]:
+        return None
+    up = r["z0"] + r["gw"] * (r["open"] / r["prev"] - 1) * 100 >= 0
+    return up == (r["close"] > r["prev"])
+
+
+def gap_rule_hit(r):
+    """Simplest baseline: opened above yesterday's close -> guess 收紅, below -> 收黑 (flat opens skipped)."""
+    if not r["open"] or not r["prev"] or r["close"] is None or r["close"] == r["prev"] or r["open"] == r["prev"]:
+        return None
+    return (r["open"] > r["prev"]) == (r["close"] > r["prev"])
 
 
 def news_hit(r):
@@ -119,6 +134,7 @@ def build():
             "conf_low": rate([direction_hit(r) for r in calls if (r["prob"] or 0) < 0.6]),
             "by_call": {c: rate([direction_hit(r) for r in calls if r["call"] == c]) for c in ("收紅", "收黑")},
         },
+        "after_open": {"model": rate([after_open_hit(r) for r in rs]), "gap_rule": rate([gap_rule_hit(r) for r in rs])},
         "news": {"all": rate([news_hit(r) for r in rs]),
                  "by_code": {c: rate([news_hit(r) for r in rs if r["code"] == c]) for c in sorted({r["code"] for r in rs})}},
         "accounts": [x for x in (account("S2 夜盤＋技術面（Claude 模擬）", os.path.join(DATA, "claude_account.json")),
@@ -139,6 +155,11 @@ def text(sb):
     if d["all"]["n"]:
         L.append(f"  收盤方向：{d['all']['hit']}/{d['all']['n']} 猜對（{d['all']['pct']}%），最近 20 次 {d['last20']['pct']}%；"
                  f"標信心中／高的 {d['conf_mid_high']['hit']}/{d['conf_mid_high']['n']}")
+    ao = sb.get("after_open") or {}
+    if ao.get("model", {}).get("n"):
+        L.append(f"  開盤後重算方向（手機版）：{ao['model']['hit']}/{ao['model']['n']}（{ao['model']['pct']}%）")
+    if ao.get("gap_rule", {}).get("n"):
+        L.append(f"  對照：「開高猜收紅、開低猜收黑」{ao['gap_rule']['hit']}/{ao['gap_rule']['n']}（{ao['gap_rule']['pct']}%）")
     n = sb["news"]["all"]
     if n["n"]:
         L.append(f"  新聞偏多／偏空：{n['hit']}/{n['n']} 照方向走（{n['pct']}%）")
@@ -148,13 +169,41 @@ def text(sb):
     return L
 
 
+def mail(sb, dry=False):
+    """Weekly mail (Fridays): bold summary first, then the full lines."""
+    L = text(sb)
+    d, ao = sb["direction"], sb.get("after_open") or {}
+    key = []
+    if d["all"]["n"] and d["all"]["pct"] is not None and d["all"]["pct"] < 55:
+        key.append(f"**● 盤前收盤方向 {d['all']['pct']}%，跟丟銅板差不多 → 維持暫停**")
+    g = ao.get("gap_rule") or {}
+    if g.get("n"):
+        key.append(f"**● 開盤後再判斷比較準：開高猜紅、開低猜黑 {g['pct']}%**")
+    for a in sb["accounts"]:
+        if a["etf0050_pct"] is not None:
+            diff = a["ret_pct"] - a["etf0050_pct"]
+            key.append(f"**● {a['name'].split('（')[0]}：{a['ret_pct']:+.2f}%，"
+                       f"{'贏' if diff >= 0 else '輸'} 0050 {abs(diff):.2f} 個百分點**")
+    body = ["**【本週重點】**"] + key + ["", "──────── 以下是完整成績單 ────────", ""] + L + \
+        ["", "成績單每天收盤後自動更新，手機版也看得到。這是模擬與統計，不是投資建議。"]
+    if dry:
+        print("\n".join(body))
+        return
+    from notify import send
+    send(f"【每週成績單】{sb['updated'][:10]}", "\n".join(body))
+    print("已寄出")
+
+
 def main():
+    import sys
     sb = build()
     tmp = OUT + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(sb, f, ensure_ascii=False, indent=1)
     os.replace(tmp, OUT)
     print("\n".join(text(sb)))
+    if "--mail" in sys.argv:
+        mail(sb, dry="--dry-run" in sys.argv)
 
 
 if __name__ == "__main__":

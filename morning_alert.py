@@ -176,7 +176,7 @@ def limits(prev, code=""):
 
 
 LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pred_log.csv")
-LOG_COLS = ["date", "code", "prev", "open_est", "call", "prob", "news", "open", "high", "low", "close"]
+LOG_COLS = ["date", "code", "prev", "open_est", "call", "prob", "news", "open", "high", "low", "close", "z0", "gw"]
 
 
 def read_log():
@@ -288,9 +288,11 @@ def day_lines(code, start, prev, gap_mid, preds, story_lines):
     n_all, h_all = live_record(today)
     paused = n_all >= 12 and h_all / n_all < PAUSE_BELOW
     try:
-        if paused:
-            raise RuntimeError(f"暫停：最近 {n_all} 次實際只猜對 {h_all} 次（{h_all / n_all * 100:.0f}%），跟丟銅板差不多，模型檢討中，先不給方向")
         call, why, extra = direction_call(code, preds["night"])
+        if paused:                                    # keep extra (z0/gw): the phone's after-open update still works
+            call = None
+            raise RuntimeError(f"盤前暫停：最近 {n_all} 次實際只猜對 {h_all} 次（{h_all / n_all * 100:.0f}%），"
+                               "跟丟銅板差不多。9 點開盤後手機版會用開盤價重算（過去準度約 65%）")
         n, h = track(code, today)
         rec = f"；這檔目前 {h}/{n} 次猜對" if n else ""
         note = "；五五波，等開盤後看手機版的更新" if call[1] < 0.6 else ""
@@ -317,7 +319,8 @@ def log_predictions(preds):
     rows = [r for r in read_log() if r["date"] != preds["date"]]
     for code, p in preds["stocks"].items():
         rows.append({"date": preds["date"], "code": code, "prev": p["prev"], "open_est": p["open"],
-                     "call": p["call"], "prob": p["prob"], "news": p.get("news", "")})
+                     "call": p["call"], "prob": p["prob"], "news": p.get("news", ""),
+                     "z0": p.get("z0", ""), "gw": p.get("gw", "")})     # lets the scoreboard grade the after-open call
     write_log(rows)
 
 
