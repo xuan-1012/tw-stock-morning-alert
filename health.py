@@ -56,7 +56,8 @@ def check(mode, today):
             problems.append("今天早上的開盤預測沒有產生")
         if (read("last_sent.txt") or "")[:10] != today:
             problems.append("今天的收盤分析信沒有寄出")
-        for name, label in (("claude_account.json", "S2 模擬帳戶"), ("s3_account.json", "S3 模擬帳戶")):
+        for name, label in (("claude_account.json", "S2 模擬帳戶"), ("s3_account.json", "S3 模擬帳戶"),
+                            ("s4_account.json", "S4 模擬帳戶")):
             if jdate(name, "last_day") != today:
                 problems.append(f"{label}今天沒有更新")
     else:

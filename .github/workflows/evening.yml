@@ -36,6 +36,9 @@ jobs:
           MAIL_TO: ${{ secrets.MAIL_TO }}
           WATCH_CODES: ${{ vars.WATCH_CODES || '2327,4909' }}
           ACCOUNT_SIZE: ${{ vars.ACCOUNT_SIZE }}
+      - name: S4 paper account (revenue + news)
+        run: python s4_account.py
+        continue-on-error: true
       - name: Trend list (rule-based screen, not advice)
         run: python trend_list.py
         continue-on-error: true
