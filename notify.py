@@ -6,6 +6,9 @@ import ssl
 import time
 import urllib.request
 from datetime import timedelta, timezone
+import html as _html
+import re as _re
+from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
 TPE = timezone(timedelta(hours=8))
@@ -30,6 +33,12 @@ def check_secrets(user, pw, to):
 def send(subject, body):
     user, pw, to = check_secrets(os.environ["GMAIL_USER"], os.environ["GMAIL_APP_PASSWORD"], os.environ["MAIL_TO"])
     msg = MIMEText(body, "plain", "utf-8")
+    if "**" in body:                                   # **重點** -> 粗體（HTML 信），純文字版去掉星號
+        msg = MIMEMultipart("alternative")
+        msg.attach(MIMEText(body.replace("**", ""), "plain", "utf-8"))
+        h = _re.sub(r"\*\*(.+?)\*\*", lambda m: "<b>" + m.group(1) + "</b>", _html.escape(body))
+        msg.attach(MIMEText('<div style="font-family:sans-serif;font-size:15px;line-height:1.6;white-space:pre-wrap">'
+                            + h + "</div>", "html", "utf-8"))
     msg["Subject"], msg["From"], msg["To"] = subject, user, to
     last = None
     for attempt, port in enumerate((587, 465, 587)):

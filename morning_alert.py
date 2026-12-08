@@ -162,6 +162,12 @@ def tick(price, code=""):
     return 5.0
 
 
+def to_tick(price, code=""):
+    """Round an estimate to a price the stock can actually trade at (36.72 -> 36.70, 403.27 -> 403.50)."""
+    t = tick(price, code)
+    return round(round(price / t) * t, 2)
+
+
 def limits(prev, code=""):
     """(limit-up, limit-down): ±10% rounded inward to the tick, the way the exchange sets them."""
     up, dn = prev * 1.1, prev * 0.9
@@ -199,6 +205,16 @@ def call_hit(r):
         return None
     o, c, p = float(r["open"]), float(r["close"]), float(r["prev"])
     return {"高於開盤": c > o, "低於開盤": c < o, "收紅": c > p, "收黑": c < p}.get(r["call"])
+
+
+def live_record(today, last=40):
+    """The last `last` judged direction calls across all stocks: (judged, hits)."""
+    rows = sorted((r for r in read_log() if r["date"] < today), key=lambda r: r["date"])
+    hits = [h for h in (call_hit(r) for r in rows) if h is not None][-last:]
+    return len(hits), sum(hits)
+
+
+PAUSE_BELOW = 0.55         # live hit rate under this over the last 40 calls -> stop showing direction calls
 
 
 def track(code, today):
@@ -269,7 +285,11 @@ def day_lines(code, start, prev, gap_mid, preds, story_lines):
     cap_hi, cap_lo = limits(prev, code)
     op = min(cap_hi, max(cap_lo, prev * (1 + gap_mid / 100)))
     call, extra = None, {}
+    n_all, h_all = live_record(today)
+    paused = n_all >= 12 and h_all / n_all < PAUSE_BELOW
     try:
+        if paused:
+            raise RuntimeError(f"暫停：最近 {n_all} 次實際只猜對 {h_all} 次（{h_all / n_all * 100:.0f}%），跟丟銅板差不多，模型檢討中，先不給方向")
         call, why, extra = direction_call(code, preds["night"])
         n, h = track(code, today)
         rec = f"；這檔目前 {h}/{n} 次猜對" if n else ""
@@ -278,9 +298,9 @@ def day_lines(code, start, prev, gap_mid, preds, story_lines):
                    f"{'；' + '、'.join(why) if why else ''}{note}{rec}）")
     except Exception as e:                                # noqa: BLE001
         call = None
-        out.append(f"     收盤方向：資料不足（{e}）")
+        out.append(f"     收盤方向：{e}" if paused else f"     收盤方向：資料不足（{e}）")
     out += story_lines or ["     消息面：昨晚到今早沒有這檔的重要新聞"]
-    preds["stocks"][code] = {"prev": prev, "open": round(op, 2), "call": call[0] if call else "",
+    preds["stocks"][code] = {"prev": prev, "open": to_tick(op, code), "call": call[0] if call else "",
                              "prob": round(call[1], 3) if call else "", **extra}
     try:                                                  # plain fact for the phone page: last month's revenue
         import revenue
@@ -366,7 +386,8 @@ def build():
                 mid, lo, hi = (max(-10.0, min(10.0, v)) for v in (mid, lo, hi))
             fmt = (lambda v: f"{v:,.0f}") if code == "TAIEX" else (lambda v: f"{v:,.2f}")
             lu, ld = limits(prev_close, code) if code != "TAIEX" else (float("inf"), 0.0)
-            at = lambda pct: min(lu, max(ld, prev_close * (1 + pct / 100)))
+            at = lambda pct: (min(lu, max(ld, to_tick(prev_close * (1 + pct / 100), code))) if code != "TAIEX"
+                              else prev_close * (1 + pct / 100))
             tag = "（漲停價）" if at(mid) >= lu else "（跌停價）" if at(mid) <= ld else ""
             lines.append(f"  {name}：昨收 {fmt(prev_close)} → 開盤約 {fmt(at(mid))}{tag}（{mid:+.2f}%，"
                          f"平常誤差約 ±{m['mae']:.1f}%）；過去 2 年猜開盤方向 {m['hit'] * 100:.0f}% 正確")

@@ -325,12 +325,24 @@ def main(dry, show_all=False):
         return
     if hot:
         from summarize import lines_for
-        if ex["overall"]:
+        key = [(s, x) for s, x in zip(hot[:5], ex["items"])
+               if "MACRO" in s["kw"] or s.get("mine") or x.get("direction") in ("偏多", "偏空")]
+        if key:                                        # 真的重要才用粗體放最上面；不重要的就不加粗
+            lines.append("**【先看重點】**")
+            if ex["overall"]:
+                lines.append(f"**{ex['overall']}**")
+            for s, x in key:
+                tag = "、".join(s.get("mine") or []) or "大盤"
+                lines.append(f"**● {s['title'][:40]}｜{x.get('direction') or '中性'}（{tag}）**")
+            lines += ["", "──────── 以下是完整內容 ────────", ""]
+        elif ex["overall"]:
             lines += ["【一句話重點】", f"  {ex['overall']}", ""]
         lines.append("【重要新聞】（重點與可能影響）")
         lines += lines_for(hot[:5], ex)
         lines.append("")
     if triggers:
+        if not hot:
+            lines = lines[:2] + ["**【先看重點】** **" + "；".join(triggers) + "**", ""] + lines[2:]
         lines.append("【價格大動】")
         lines += [f"  ● {t}" for t in triggers]
         lines.append("")
