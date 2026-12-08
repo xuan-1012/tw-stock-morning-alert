@@ -36,6 +36,9 @@ jobs:
           MAIL_TO: ${{ secrets.MAIL_TO }}
           WATCH_CODES: ${{ vars.WATCH_CODES || '2327,4909' }}
           ACCOUNT_SIZE: ${{ vars.ACCOUNT_SIZE }}
+      - name: Prediction scoreboard
+        run: python scoreboard.py
+        continue-on-error: true      # the report already went out; a scoreboard failure must not block saving data
       - name: Save today's market data
         run: |
           git config user.name "github-actions[bot]"
