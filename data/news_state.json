@@ -6,17 +6,6 @@
 },
 "sent": [
 [
-"alice",
-"didn",
-"huang",
-"information",
-"jensen",
-"lawmakers",
-"sensitive",
-"share",
-"tells"
-],
-[
 "anthropic",
 "bitcoin",
 "bullet",
@@ -7711,15 +7700,18 @@
 "跌破",
 "週線",
 "達3"
+],
+[
+"bitcoin",
+"btc",
+"decision",
+"fed",
+"forecast",
+"next",
+"what"
 ]
 ],
 "themes": [
-[
-"大關",
-"比特幣",
-"跌破",
-"重挫"
-],
 [
 "聯準會",
 "跌破"
@@ -8145,6 +8137,11 @@
 "加密貨幣",
 "比特幣",
 "跌破"
+],
+[
+"MACRO",
+"利率",
+"2026-12-10"
 ]
 ]
 }
