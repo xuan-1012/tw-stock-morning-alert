@@ -6,15 +6,6 @@
 },
 "sent": [
 [
-"anthropic",
-"bitcoin",
-"bullet",
-"coinbase",
-"dodges",
-"robinhood",
-"surge"
-],
-[
 "不認",
 "中國",
 "仁勳",
@@ -7709,13 +7700,22 @@
 "forecast",
 "next",
 "what"
+],
+[
+"calls",
+"ceo",
+"china",
+"chip",
+"cramer",
+"exports",
+"lutnick",
+"nvidia",
+"questions",
+"resign",
+"trump"
 ]
 ],
 "themes": [
-[
-"聯準會",
-"跌破"
-],
 [
 "MACRO",
 "非農",
@@ -8142,6 +8142,12 @@
 "MACRO",
 "利率",
 "2026-12-10"
+],
+[
+"china",
+"nvidia",
+"resign",
+"trump"
 ]
 ]
 }
