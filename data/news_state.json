@@ -5,19 +5,6 @@
 },
 "sent": [
 [
-"amid",
-"conclude",
-"day",
-"fresh",
-"india",
-"talks",
-"tariff",
-"threat",
-"three",
-"trade",
-"trump"
-],
-[
 "11",
 "1億",
 "1月",
@@ -7722,14 +7709,27 @@
 "載半",
 "達2",
 "體訂"
+],
+[
+"$50",
+"000",
+"bitcoin",
+"btc",
+"crypto",
+"despite",
+"downturn",
+"fails",
+"futures",
+"high",
+"hold",
+"long",
+"near",
+"positioning",
+"record",
+"speculative"
 ]
 ],
 "themes": [
-[
-"川普",
-"比特幣",
-"重挫"
-],
 [
 "china",
 "nvidia"
@@ -8180,6 +8180,11 @@
 ],
 [
 "訂單"
+],
+[
+"bitcoin",
+"crypto",
+"record high"
 ]
 ]
 }
