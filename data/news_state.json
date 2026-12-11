@@ -7,16 +7,6 @@
 },
 "sent": [
 [
-"booming",
-"drama",
-"earnings",
-"huang",
-"ignore",
-"investors",
-"nvidia",
-"senate"
-],
-[
 "biggest",
 "bitcoin",
 "crypto",
@@ -7763,14 +7753,20 @@
 "達n",
 "遭誇",
 "驅動"
+],
+[
+"announced",
+"bought",
+"chip",
+"day",
+"fund",
+"patel",
+"pause",
+"tariff",
+"trump"
 ]
 ],
 "themes": [
-[
-"升息",
-"宣布",
-"聯準會"
-],
 [
 "升息",
 "突破",
@@ -8220,6 +8216,11 @@
 [
 "升息",
 "輝達"
+],
+[
+"announce",
+"tariff",
+"trump"
 ]
 ]
 }
