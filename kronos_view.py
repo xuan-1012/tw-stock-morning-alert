@@ -10,7 +10,7 @@ import json
 import os
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
-BACKTEST_NOTE = ("回測（模型沒看過的 2025/9～2026/11）：明天收紅／收黑只猜對 51%；預測 20 天漲最多的股票反而輸大盤；"
+BACKTEST_NOTE = ("Kronos 回測（模型沒看過的 2025/9～2026/11）：明天收紅／收黑只猜對 51%；預測 20 天漲最多的股票反而輸大盤；"
                  "跟我們自己的模型合併時，最佳比重算出來 Kronos 幾乎是 0。所以 K 線圖可以看，預測方向不要當依據")
 
 
@@ -36,13 +36,18 @@ def lines(today):
         return []
     rec = live_record()
     paused = rec.get("n", 0) >= 20 and (rec.get("pct") or 0) < 55
-    L = ["【Kronos AI K 線預測】（電腦顯示卡夜間計算，" + k.get("model", "") + "）"]
+    L = ["【走勢預測：Claude（歷史相似情況）＋ Kronos AI】（電腦每天 5:30 計算；圖上橘色 = Claude，藍色 = Kronos）"]
     for code, s in k["stocks"].items():
         if paused:
             d = "明天方向：暫停（最近實際命中率太低）"
         else:
             d = f"明天{s['call']}（8 次模擬裡 {round(s['p_up'] * 8)} 次收紅）"
-        L.append(f"  {code} {s.get('name', '')}：昨收 {s['last']:g}｜{d}｜5 天 {s['r5']:+.1f}%、20 天 {s['r20']:+.1f}%")
+        L.append(f"  {code} {s.get('name', '')}：昨收 {s['last']:g}")
+        cl = s.get("claude")
+        if cl:
+            L.append(f"    Claude（過去 5 年 {cl['n']:,} 個相似例子，{cl['state']}）：20 天後上漲機率 {cl['p_up20'] * 100:.0f}%，"
+                     f"中位數 {cl['med20']:+.1f}%")
+        L.append(f"    Kronos：{d}｜5 天 {s['r5']:+.1f}%、20 天 {s['r20']:+.1f}%")
         L.append(f"[[IMG:k{code}]]")
     if rec.get("n"):
         L.append(f"  實際成績：最近 {rec['n']} 次猜對 {rec['hit']} 次（{rec['pct']}%）")
@@ -69,15 +74,21 @@ def chart(code, s):
     med = [bars[-1][4]] + [p["c"] for p in path]
     lo = [bars[-1][4]] + [p["lo"] for p in path]
     hi = [bars[-1][4]] + [p["hi"] for p in path]
-    ax.fill_between(xs, lo, hi, color="#1d4ed8", alpha=0.15, linewidth=0)
+    ax.fill_between(xs, lo, hi, color="#1d4ed8", alpha=0.12, linewidth=0)
     ax.plot(xs, med, color="#1d4ed8", linewidth=1.6, linestyle="--")
+    cl = s.get("claude")
+    if cl:
+        cp = cl["path"]
+        ax.fill_between(xs, [bars[-1][4]] + [p["lo"] for p in cp], [bars[-1][4]] + [p["hi"] for p in cp],
+                        color="#ea580c", alpha=0.12, linewidth=0)
+        ax.plot(xs, [bars[-1][4]] + [p["c"] for p in cp], color="#ea580c", linewidth=1.6, linestyle="--")
     closes = [b[4] for b in bars]
-    for w, colr in ((20, "#f59e0b"), (60, "#8b5cf6")):
+    for w, colr in ((20, "#9ca3af"), (60, "#8b5cf6")):
         if n >= w:
             ma = [sum(closes[i - w + 1:i + 1]) / w if i >= w - 1 else None for i in range(n)]
             ax.plot([i for i in range(n) if ma[i]], [m for m in ma if m], color=colr, linewidth=0.9)
     ax.axvline(n - 0.5, color="#9ca3af", linewidth=0.8, linestyle=":")
-    ax.set_title(f"{code}   last {bars[-1][4]:g}   Kronos 20d {s['r20']:+.1f}%   (blue = forecast, band = 20-80%)",
+    ax.set_title(f"{code}   last {bars[-1][4]:g}   orange = Claude (past similar cases)   blue = Kronos   bands = 20-80%",
                  fontsize=9, loc="left")
     ticks = [0, n // 2, n - 1, n + len(path) - 1]
     labels = [bars[0][0][5:], bars[n // 2][0][5:], bars[-1][0][5:], path[-1]["d"][5:]]
