@@ -81,14 +81,15 @@ def chart(code, s):
         cp = cl["path"]
         ax.fill_between(xs, [bars[-1][4]] + [p["lo"] for p in cp], [bars[-1][4]] + [p["hi"] for p in cp],
                         color="#ea580c", alpha=0.12, linewidth=0)
-        ax.plot(xs, [bars[-1][4]] + [p["c"] for p in cp], color="#ea580c", linewidth=1.6, linestyle="--")
+        for ex, lw in zip(cl.get("examples") or [], (1.0, 1.4, 1.0)):     # three real past cases: weak / middle / strong
+            ax.plot(xs, [bars[-1][4]] + list(ex), color="#ea580c", linewidth=lw, alpha=0.85)
     closes = [b[4] for b in bars]
     for w, colr in ((20, "#9ca3af"), (60, "#8b5cf6")):
         if n >= w:
             ma = [sum(closes[i - w + 1:i + 1]) / w if i >= w - 1 else None for i in range(n)]
             ax.plot([i for i in range(n) if ma[i]], [m for m in ma if m], color=colr, linewidth=0.9)
     ax.axvline(n - 0.5, color="#9ca3af", linewidth=0.8, linestyle=":")
-    ax.set_title(f"{code}   last {bars[-1][4]:g}   orange = Claude (past similar cases)   blue = Kronos   bands = 20-80%",
+    ax.set_title(f"{code}   last {bars[-1][4]:g}   orange = Claude: 3 real past similar cases + 20-80% band   blue = Kronos",
                  fontsize=9, loc="left")
     ticks = [0, n // 2, n - 1, n + len(path) - 1]
     labels = [bars[0][0][5:], bars[n // 2][0][5:], bars[-1][0][5:], path[-1]["d"][5:]]
