@@ -130,6 +130,26 @@ function trendList_() {
   }
 }
 
+/** Kronos 預測（使用者電腦每天 05:30 產生，雲端 data/kronos_pred.json）：觀察股的方向、20 天路徑與近 60 根 K 線。 */
+function kronosPred_() {
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('kronos');
+  if (hit) return JSON.parse(hit);
+  const token = PropertiesService.getScriptProperties().getProperty('GITHUB_TOKEN');
+  if (!token) return null;
+  try {
+    const r = UrlFetchApp.fetch('https://api.github.com/repos/' + REPO + '/contents/data/kronos_pred.json', {
+      headers: {Authorization: 'Bearer ' + token, Accept: 'application/vnd.github.raw'}, muteHttpExceptions: true});
+    if (r.getResponseCode() !== 200) return null;
+    const k = JSON.parse(r.getContentText());
+    const s = JSON.stringify(k);
+    if (s.length < 90000) cache.put('kronos', s, 900);
+    return k;
+  } catch (e) {
+    return null;
+  }
+}
+
 function num_(v) {
   const n = parseFloat(v);
   return isFinite(n) ? n : null;
@@ -358,6 +378,7 @@ function getData() {
   try { out.alerts = priceAlerts_(); } catch (e) { out.alerts = []; }
   try { out.score = scoreboard_(); } catch (e) { out.score = null; }
   try { out.trend = trendList_(); } catch (e) { out.trend = null; }
+  try { out.kronos = kronosPred_(); } catch (e) { out.kronos = null; }
   try { out.us = usQuotes_(); } catch (e) { out.errors.push('美股'); out.us = []; }
   try { out.news = news_(out.watch.map(x => x.name).filter(n => n && !/^\d+$/.test(n))); } catch (e) { out.errors.push('新聞'); out.news = []; }
   try {

@@ -46,6 +46,9 @@ button:disabled{opacity:.5}
 .af input,.af select{font:inherit;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);min-width:0}
 .af input{width:5.6em}
 .del{background:none;color:var(--mute);border:1px solid var(--line);padding:4px 10px;font-weight:400}
+.kc{margin:4px 0 10px}
+.kc svg{display:block;width:100%;height:auto}
+.klink{color:var(--accent);cursor:pointer;white-space:nowrap}
 .err{color:var(--up);font-size:12px}
 .empty{color:var(--mute);padding:8px 0}
 </style>
@@ -77,7 +80,7 @@ const cls = v => v == null ? 'flat' : v > 0.0001 ? 'up' : v < -0.0001 ? 'down' :
 const pct = v => v == null ? '—' : (v > 0 ? '+' : '') + v.toFixed(2) + '%';
 const fmt = (v, d) => v == null ? '—' : Number(v).toLocaleString('zh-TW', {minimumFractionDigits: d, maximumFractionDigits: d});
 const dec = v => v == null ? 2 : v >= 1000 ? 0 : 2;
-let timer = null, warming = false;
+let timer = null, warming = false, KR = null, KOPEN = {};
 
 function row(name, sub, price, chg, extra) {
   return `<div class="row"><div class="nm"><b>${esc(name)}${extra || ''}</b><span>${esc(sub || '')}</span></div>` +
@@ -125,6 +128,19 @@ function render(s) {
     const gap = x.price != null ? ` ｜ 還差 ${((lvl / x.price - 1) * 100).toFixed(1)}%` : '';
     return `<div class="alert">🔔 提醒價：${down ? '跌到' : '漲到'} ${fmt(lvl, 2)}${gap}</div>`;
   }).join('');
+  KR = d.kronos || null;
+  const kRec = d.score && d.score.kronos && d.score.kronos.last40 || {};
+  const kPaused = (kRec.n || 0) >= 20 && (kRec.pct || 0) < 55;
+  const kronosLine = code => {
+    const s = KR && KR.stocks && KR.stocks[code];
+    if (!s) return '';
+    const ups = Math.round(s.p_up * 8);
+    const dir = kPaused ? '明天方向暫停（最近命中率太低）' : `明天${esc(s.call)}（8 次模擬 ${ups} 次收紅）`;
+    const rec = kRec.n ? `｜實際 ${kRec.hit}/${kRec.n}` : '｜驗證中';
+    return `<div class="pred">Kronos（${esc(String(KR.date).slice(5))}）：${dir}｜20 天 ${s.r20 > 0 ? '+' : ''}${s.r20}%${rec} ` +
+      `<span class="klink" onclick="toggleChart('${esc(code)}')">${KOPEN[code] ? 'K 線圖 ▴' : '看 K 線圖 ▾'}</span></div>` +
+      `<div class="kc" id="kc-${esc(code)}"${KOPEN[code] ? '' : ' hidden'}>${KOPEN[code] ? candleSvg(code, s) : ''}</div>`;
+  };
   const idx = (d.index || []).map(x => row(x.name, x.time, x.price, x.chg) +
     (x.code === 't00' && P && P.index ? `<div class="pred">今日預測：開盤約 ${fmt(P.index.open, 0)}（平常誤差 ±${P.index.err}%）</div>` : ''));
   if (d.tx) idx.push(row(d.tx.name, d.tx.time ? d.tx.time.replace(/(\d\d)(\d\d)(\d\d)/, '$1:$2:$3') : '', d.tx.price, d.tx.chg));
@@ -135,7 +151,7 @@ function render(s) {
     if (x.price != null && x.upLimit && x.price >= x.upLimit) tag += '<span class="tag lim">漲停</span>';
     if (x.price != null && x.downLimit && x.price <= x.downLimit) tag += '<span class="tag limd">跌停</span>';
     const sub = x.price == null ? '暫無報價' : `${x.code}｜量 ${fmt(x.vol, 0)} 張｜高 ${fmt(x.high, 2)} 低 ${fmt(x.low, 2)}`;
-    return row(x.name, sub, x.price, x.chg, tag) + alertLine(x) + predLine(x.code, x);
+    return row(x.name, sub, x.price, x.chg, tag) + alertLine(x) + kronosLine(x.code) + predLine(x.code, x);
   }).join('') || '<div class="empty">名單是空的</div>';
   const AW = {notify: '通知', buy: '模擬買進', sell: '模擬賣出'};
   const nameOf = c => ((d.watch || []).find(w => w.code === c) || {}).name || '';
@@ -199,6 +215,68 @@ function render(s) {
     google.script.run.withSuccessHandler(() => load()).withFailureHandler(() => {}).warmNotes();
     setTimeout(() => { warming = false; }, 300000);
   }
+}
+function candleSvg(code, s) {
+  const bars = s.bars || [], path = s.path || [], n = bars.length, m = path.length;
+  if (!n) return '';
+  const W = 640, H = 230, VH = 50, L = 4, R = 46, T = 8;
+  let lo = Infinity, hi = -Infinity, vmax = 1;
+  bars.forEach(b => { lo = Math.min(lo, b[3]); hi = Math.max(hi, b[2]); vmax = Math.max(vmax, b[5]); });
+  path.forEach(p => { lo = Math.min(lo, p.lo, p.l || p.lo); hi = Math.max(hi, p.hi, p.h || p.hi); });
+  const pad = (hi - lo) * 0.04 || 1; lo -= pad; hi += pad;
+  const step = (W - L - R) / (n + m + 1), cw = Math.max(2, step * 0.62);
+  const X = i => L + step * (i + 0.5), Y = v => T + (hi - v) / (hi - lo) * (H - T - 4);
+  const up = 'var(--up)', dn = 'var(--down)';
+  let g = '';
+  bars.forEach((b, i) => {
+    const c = b[4] >= b[1] ? up : dn, x = X(i);
+    g += `<line x1="${x}" x2="${x}" y1="${Y(b[2])}" y2="${Y(b[3])}" stroke="${c}" stroke-width="1"/>`;
+    g += `<rect x="${x - cw / 2}" y="${Y(Math.max(b[1], b[4]))}" width="${cw}" height="${Math.max(1, Math.abs(Y(b[1]) - Y(b[4])))}" fill="${c}"/>`;
+    const vh = b[5] / vmax * (VH - 6);
+    g += `<rect x="${x - cw / 2}" y="${H + VH - vh}" width="${cw}" height="${vh}" fill="${c}" opacity="0.45"/>`;
+  });
+  const ma = k => bars.map((b, i) => i < k - 1 ? null : bars.slice(i - k + 1, i + 1).reduce((a, x) => a + x[4], 0) / k);
+  [[20, '#f59e0b'], [60, '#8b5cf6']].forEach(([k, col]) => {
+    const pts = ma(k).map((v, i) => v == null ? null : `${X(i)},${Y(v)}`).filter(Boolean);
+    if (pts.length > 1) g += `<polyline points="${pts.join(' ')}" fill="none" stroke="${col}" stroke-width="1.2"/>`;
+  });
+  if (m) {
+    const last = bars[n - 1][4];
+    const top = [`${X(n - 1)},${Y(last)}`].concat(path.map((p, k) => `${X(n + k)},${Y(p.hi)}`));
+    const bot = path.map((p, k) => `${X(n + k)},${Y(p.lo)}`).reverse().concat([`${X(n - 1)},${Y(last)}`]);
+    g += `<polygon points="${top.concat(bot).join(' ')}" fill="var(--accent)" opacity="0.15"/>`;
+    g += `<polyline points="${[`${X(n - 1)},${Y(last)}`].concat(path.map((p, k) => `${X(n + k)},${Y(p.c)}`)).join(' ')}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4"/>`;
+    g += `<line x1="${X(n - 0.5)}" x2="${X(n - 0.5)}" y1="${T}" y2="${H + VH}" stroke="var(--mute)" stroke-width="1" stroke-dasharray="2 3"/>`;
+  }
+  [hi - pad, (hi + lo) / 2, lo + pad].forEach(v => { g += `<text x="${W - R + 4}" y="${Y(v) + 4}" font-size="11" fill="var(--mute)">${fmt(v, dec(v))}</text>`; });
+  g += `<text x="${L}" y="${H + VH + 14}" font-size="11" fill="var(--mute)">${esc(bars[0][0].slice(5))}</text>`;
+  g += `<text x="${X(n - 1)}" y="${H + VH + 14}" font-size="11" fill="var(--mute)" text-anchor="middle">${esc(bars[n - 1][0].slice(5))}</text>`;
+  if (m) g += `<text x="${W - R}" y="${H + VH + 14}" font-size="11" fill="var(--accent)" text-anchor="end">預測到 ${esc(path[m - 1].d.slice(5))}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H + VH + 20}" onclick="pickBar(event, '${esc(code)}')" role="img" aria-label="${esc(code)} K 線圖">${g}</svg>` +
+    `<div class="sub" id="kci-${esc(code)}">點一根 K 線看當天價格。藍色虛線＝Kronos 預測中間值，淡藍色＝8 次模擬中間 6 成；橘線 20 日、紫線 60 日均線</div>`;
+}
+function pickBar(ev, code) {
+  const s = KR && KR.stocks && KR.stocks[code];
+  if (!s) return;
+  const box = ev.currentTarget.getBoundingClientRect(), n = s.bars.length, m = s.path.length;
+  const step = (640 - 4 - 46) / (n + m + 1);
+  const i = Math.floor(((ev.clientX - box.left) / box.width * 640 - 4) / step);
+  const out = $('kci-' + code);
+  if (!out) return;
+  if (i >= 0 && i < n) {
+    const b = s.bars[i];
+    out.textContent = `${b[0]}　開 ${fmt(b[1], 2)}　高 ${fmt(b[2], 2)}　低 ${fmt(b[3], 2)}　收 ${fmt(b[4], 2)}　量 ${fmt(b[5] / 1000, 0)} 張`;
+  } else if (i >= n && i < n + m) {
+    const p = s.path[i - n];
+    out.textContent = `${p.d}（Kronos 預測）收 ${fmt(p.c, 2)}，中間 6 成區間 ${fmt(p.lo, 2)}～${fmt(p.hi, 2)}`;
+  }
+}
+function toggleChart(code) {
+  KOPEN[code] = !KOPEN[code];
+  const box = $('kc-' + code), s = KR && KR.stocks && KR.stocks[code];
+  if (!box || !s) return;
+  box.hidden = !KOPEN[code];
+  box.innerHTML = KOPEN[code] ? candleSvg(code, s) : '';
 }
 function addAlert() {
   const o = {code: $('ac').value, dir: $('ad').value, price: $('ap').value, action: $('aa').value, shares: $('as').value};
