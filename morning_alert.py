@@ -421,6 +421,13 @@ def build():
                          f"（方向{'正確' if np.sign(est) == np.sign(g.gap.iloc[-1]) else '錯誤'}）")
     except Exception:
         pass
+    try:                                                  # Kronos (made on the user's PC before this run)
+        import kronos_view
+        kl = kronos_view.lines(today)
+        if kl:
+            lines += [""] + kl
+    except Exception as e:                                # noqa: BLE001 - a bonus, never blocks the alert
+        print("Kronos 段落失敗：", e)
     lines += ["", "說明：開盤估計根據昨晚台指期夜盤，「平常誤差」是過去一半的日子會比這個差距更準。不用範圍算命中，收盤分析會直接比「誤差多少、有沒有比直接猜平盤準」。過去 1 年：2327、2464 約 6～7 成的日子比猜平盤準；3114、4909 約一半；加權指數沒有比猜平盤準。",
               "   收盤方向：寫的百分比是「過去 2 年模型沒看過的資料裡，同樣情況實際猜對幾次」，不是模型自己喊的機率。熱門股（近 5 天漲 15% 以上或 20 天漲 30% 以上）盤前通常只有 5 成多準，所以多半標信心低；9 點開盤後手機版會加入開盤價重算，準度約 65%，信心高時約 75～85%。",
               "   每次判斷都記進資料庫，收盤分析會依信心高低分別報告命中率，讓你知道哪種等級可以參考。",
@@ -464,7 +471,13 @@ if __name__ == "__main__":
         body = "（這封取代今天稍早的開盤前提示，以這封為準）\n\n" + body
     print(subject + "\n\n" + body)
     if not dry:
-        send(subject, body)
+        try:
+            import kronos_view
+            imgs = kronos_view.charts(today)
+        except Exception as e:                            # noqa: BLE001
+            print("K 線圖失敗：", e)
+            imgs = {}
+        send(subject, body, images=imgs)
         with open(SENT, "w", encoding="utf-8") as f:
             f.write(today)
         if LAST_PREDS.get("stocks"):

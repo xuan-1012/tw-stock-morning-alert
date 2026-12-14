@@ -144,6 +144,33 @@ def trend_block(hold=5):
             "beat_days": sum(1 for x, y in zip(rets, base) if x > y)}
 
 
+def kronos_block():
+    """Kronos forecasts (data/kronos_log.csv, written by the PC): next-day direction of the watch stocks, and the
+    sign of the 20-session forecast once 20 sessions have passed (watch + trend-list stocks)."""
+    f = os.path.join(DATA, "kronos_log.csv")
+    if not os.path.exists(f):
+        return None
+    with open(f, encoding="utf-8") as fh:
+        log = list(csv.DictReader(fh))
+    days = sorted(x[:8] for x in os.listdir(os.path.join(DATA, "market")) if x.endswith(".csv"))
+    days = [f"{d[:4]}-{d[4:6]}-{d[6:]}" for d in days]
+    d1, d20 = [], []
+    for r in sorted(log, key=lambda r: r["date"]):
+        last = num(r["last"])
+        if not last or r["date"] not in days:
+            continue
+        if r["kind"] == "watch" and r["call"] in ("收紅", "收黑"):
+            c1 = close_of(r["code"], r["date"])
+            if c1 and c1 != last:
+                d1.append((r["call"] == "收紅") == (c1 > last))
+        i = days.index(r["date"]) + 19                  # the forecast day is the 1st of the 20
+        if num(r["r20"]) is not None and i < len(days):
+            c20 = close_of(r["code"], days[i])
+            if c20 and c20 != last and num(r["r20"]) != 0:
+                d20.append((num(r["r20"]) > 0) == (c20 > last))
+    return {"all": rate(d1), "last40": rate(d1[-40:]), "r20_sign": rate(d20)}
+
+
 def build():
     rs = [r for r in rows() if r["close"] is not None]
     dates = sorted({r["date"] for r in rs})
@@ -173,6 +200,7 @@ def build():
                                  account("S4 營收＋新聞（Claude 模擬）", os.path.join(DATA, "s4_account.json")),
                                  account("你的條件單（模擬）", os.path.join(DATA, "user_paper.json"))) if x],
         "trend_list": trend_block(),
+        "kronos": kronos_block(),
         "by_day": by_day,
     }
     return sb
@@ -197,6 +225,11 @@ def text(sb):
     n = sb["news"]["all"]
     if n["n"]:
         L.append(f"  新聞偏多／偏空：{n['hit']}/{n['n']} 照方向走（{n['pct']}%）")
+    kr = sb.get("kronos") or {}
+    if (kr.get("all") or {}).get("n"):
+        L.append(f"  Kronos 明天方向：{kr['all']['hit']}/{kr['all']['n']}（{kr['all']['pct']}%）"
+                 + (f"；20 天方向 {kr['r20_sign']['hit']}/{kr['r20_sign']['n']}（{kr['r20_sign']['pct']}%）"
+                    if (kr.get("r20_sign") or {}).get("n") else ""))
     tl = sb.get("trend_list") or {}
     if tl.get("days"):
         L.append(f"  趨勢清單：選出後 {tl['hold']} 個交易日平均 {tl['avg_pct']:+.2f}%，同期 0050 {tl['etf0050_pct']:+.2f}%；"

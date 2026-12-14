@@ -30,15 +30,37 @@ def check_secrets(user, pw, to):
     return user.strip(), clean, to.strip()
 
 
-def send(subject, body):
+def build_message(body, images=None):
+    """Plain text; HTML when the body has **bold** lines or [[IMG:cid]] markers (images = {cid: png bytes},
+    shown inline where the marker stands; the plain-text part says 「（圖）」 there instead)."""
+    images = {k: v for k, v in (images or {}).items() if v}
+    marker = _re.compile(r"\[\[IMG:([A-Za-z0-9_]+)\]\]")
+    if "**" not in body and not images:
+        return MIMEText(marker.sub("", body), "plain", "utf-8")
+    alt = MIMEMultipart("alternative")
+    alt.attach(MIMEText(marker.sub(lambda m: "（K 線圖）" if m.group(1) in images else "", body.replace("**", "")),
+                        "plain", "utf-8"))
+    h = _re.sub(r"\*\*(.+?)\*\*", lambda m: "<b>" + m.group(1) + "</b>", _html.escape(body))
+    h = marker.sub(lambda m: (f'<img src="cid:{m.group(1)}" style="max-width:100%;height:auto;display:block;margin:4px 0 10px">'
+                              if m.group(1) in images else ""), h)
+    alt.attach(MIMEText('<div style="font-family:sans-serif;font-size:15px;line-height:1.6;white-space:pre-wrap">'
+                        + h + "</div>", "html", "utf-8"))
+    if not images:
+        return alt
+    from email.mime.image import MIMEImage
+    rel = MIMEMultipart("related")
+    rel.attach(alt)
+    for cid, png in images.items():
+        im = MIMEImage(png, "png")
+        im.add_header("Content-ID", f"<{cid}>")
+        im.add_header("Content-Disposition", "inline", filename=f"{cid}.png")
+        rel.attach(im)
+    return rel
+
+
+def send(subject, body, images=None):
     user, pw, to = check_secrets(os.environ["GMAIL_USER"], os.environ["GMAIL_APP_PASSWORD"], os.environ["MAIL_TO"])
-    msg = MIMEText(body, "plain", "utf-8")
-    if "**" in body:                                   # **重點** -> 粗體（HTML 信），純文字版去掉星號
-        msg = MIMEMultipart("alternative")
-        msg.attach(MIMEText(body.replace("**", ""), "plain", "utf-8"))
-        h = _re.sub(r"\*\*(.+?)\*\*", lambda m: "<b>" + m.group(1) + "</b>", _html.escape(body))
-        msg.attach(MIMEText('<div style="font-family:sans-serif;font-size:15px;line-height:1.6;white-space:pre-wrap">'
-                            + h + "</div>", "html", "utf-8"))
+    msg = build_message(body, images)
     msg["Subject"], msg["From"], msg["To"] = subject, user, to
     last = None
     for attempt, port in enumerate((587, 465, 587)):
