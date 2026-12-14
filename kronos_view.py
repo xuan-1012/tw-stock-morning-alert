@@ -10,7 +10,8 @@ import json
 import os
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
-BACKTEST_NOTE = "回測（模型沒看過的 2025/9～2026/11）：明天收紅／收黑只猜對 51%，跟丟銅板差不多，所以只當參考"
+BACKTEST_NOTE = ("回測（模型沒看過的 2025/9～2026/11）：明天收紅／收黑只猜對 51%；預測 20 天漲最多的股票反而輸大盤；"
+                 "跟我們自己的模型合併時，最佳比重算出來 Kronos 幾乎是 0。所以 K 線圖可以看，預測方向不要當依據")
 
 
 def load(today):
