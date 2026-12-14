@@ -100,7 +100,7 @@ function render(s) {
   const predLine = (code, x) => {
     const p = P && P.stocks ? P.stocks[code] : null;
     if (!p) return '';
-    let s = `今日預測：開盤約 ${fmt(p.open, 2)}${p.err != null ? `（平常誤差 ±${p.err}%）` : ''}`;
+    let s = `<b>Claude 模型</b>：開盤約 ${fmt(p.open, 2)}${p.err != null ? `（平常誤差 ±${p.err}%）` : ''}`;
     // 開盤後重算：加上今天的開盤跳空（模型沒看過的 2 年資料：盤前 57~59% → 開盤後 65%）
     let call = p.call, prob = p.prob, tag = '盤前';
     if (p.z0 != null && x && x.open && x.prev) {
@@ -118,6 +118,8 @@ function render(s) {
         const ok = up ? x.chg > 0 : x.chg < 0;
         s += `｜目前 ${ok ? '<b class="ok">✓ 照預測走</b>' : '<b class="ng">✗ 跟預測相反</b>'}`;
       }
+    } else {
+      s += '｜收盤方向：盤前暫停（最近命中率太低），9 點開盤後自動重算';
     }
     if (p.rev && p.rev.yoy != null) s += `<br>營收：${+p.rev.month.slice(4)}月年增 ${p.rev.yoy > 0 ? '+' : ''}${p.rev.yoy}%${p.rev.hi12 ? '，創 12 個月新高' : ''}`;
     return `<div class="pred">${s}</div>`;
@@ -137,7 +139,9 @@ function render(s) {
     const ups = Math.round(s.p_up * 8);
     const dir = kPaused ? '明天方向暫停（最近命中率太低）' : `明天${esc(s.call)}（8 次模擬 ${ups} 次收紅）`;
     const rec = kRec.n ? `｜實際 ${kRec.hit}/${kRec.n}` : '｜驗證中';
-    return `<div class="pred">Kronos（${esc(String(KR.date).slice(5))}）：${dir}｜20 天 ${s.r20 > 0 ? '+' : ''}${s.r20}%${rec} ` +
+    const cl = s.claude;
+    const cline = cl ? `<div class="pred"><b style="color:#ea580c">Claude 走勢</b>：過去 5 年 ${Number(cl.n).toLocaleString('zh-TW')} 個相似例子（${esc(cl.state)}），20 天後上漲機率 ${Math.round(cl.p_up20 * 100)}%，中位數 ${cl.med20 > 0 ? '+' : ''}${cl.med20}%</div>` : '';
+    return cline + `<div class="pred"><b>Kronos 模型</b>（${esc(String(KR.date).slice(5))}）：${dir}｜20 天 ${s.r20 > 0 ? '+' : ''}${s.r20}%${rec} ` +
       `<span class="klink" onclick="toggleChart('${esc(code)}')">${KOPEN[code] ? 'K 線圖 ▴' : '看 K 線圖 ▾'}</span></div>` +
       `<div class="kc" id="kc-${esc(code)}"${KOPEN[code] ? '' : ' hidden'}>${KOPEN[code] ? candleSvg(code, s) : ''}</div>`;
   };
@@ -151,7 +155,7 @@ function render(s) {
     if (x.price != null && x.upLimit && x.price >= x.upLimit) tag += '<span class="tag lim">漲停</span>';
     if (x.price != null && x.downLimit && x.price <= x.downLimit) tag += '<span class="tag limd">跌停</span>';
     const sub = x.price == null ? '暫無報價' : `${x.code}｜量 ${fmt(x.vol, 0)} 張｜高 ${fmt(x.high, 2)} 低 ${fmt(x.low, 2)}`;
-    return row(x.name, sub, x.price, x.chg, tag) + alertLine(x) + kronosLine(x.code) + predLine(x.code, x);
+    return row(x.name, sub, x.price, x.chg, tag) + alertLine(x) + predLine(x.code, x) + kronosLine(x.code);
   }).join('') || '<div class="empty">名單是空的</div>';
   const AW = {notify: '通知', buy: '模擬買進', sell: '模擬賣出'};
   const nameOf = c => ((d.watch || []).find(w => w.code === c) || {}).name || '';
@@ -223,6 +227,8 @@ function candleSvg(code, s) {
   let lo = Infinity, hi = -Infinity, vmax = 1;
   bars.forEach(b => { lo = Math.min(lo, b[3]); hi = Math.max(hi, b[2]); vmax = Math.max(vmax, b[5]); });
   path.forEach(p => { lo = Math.min(lo, p.lo, p.l || p.lo); hi = Math.max(hi, p.hi, p.h || p.hi); });
+  const cp = (s.claude && s.claude.path) || [];
+  cp.forEach(p => { lo = Math.min(lo, p.lo); hi = Math.max(hi, p.hi); });
   const pad = (hi - lo) * 0.04 || 1; lo -= pad; hi += pad;
   const step = (W - L - R) / (n + m + 1), cw = Math.max(2, step * 0.62);
   const X = i => L + step * (i + 0.5), Y = v => T + (hi - v) / (hi - lo) * (H - T - 4);
@@ -236,7 +242,7 @@ function candleSvg(code, s) {
     g += `<rect x="${x - cw / 2}" y="${H + VH - vh}" width="${cw}" height="${vh}" fill="${c}" opacity="0.45"/>`;
   });
   const ma = k => bars.map((b, i) => i < k - 1 ? null : bars.slice(i - k + 1, i + 1).reduce((a, x) => a + x[4], 0) / k);
-  [[20, '#f59e0b'], [60, '#8b5cf6']].forEach(([k, col]) => {
+  [[20, '#9ca3af'], [60, '#8b5cf6']].forEach(([k, col]) => {
     const pts = ma(k).map((v, i) => v == null ? null : `${X(i)},${Y(v)}`).filter(Boolean);
     if (pts.length > 1) g += `<polyline points="${pts.join(' ')}" fill="none" stroke="${col}" stroke-width="1.2"/>`;
   });
@@ -248,12 +254,19 @@ function candleSvg(code, s) {
     g += `<polyline points="${[`${X(n - 1)},${Y(last)}`].concat(path.map((p, k) => `${X(n + k)},${Y(p.c)}`)).join(' ')}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4"/>`;
     g += `<line x1="${X(n - 0.5)}" x2="${X(n - 0.5)}" y1="${T}" y2="${H + VH}" stroke="var(--mute)" stroke-width="1" stroke-dasharray="2 3"/>`;
   }
+  if (cp.length) {
+    const last = bars[n - 1][4], o0 = `${X(n - 1)},${Y(last)}`;
+    const top = [o0].concat(cp.map((p, k) => `${X(n + k)},${Y(p.hi)}`));
+    const bot = cp.map((p, k) => `${X(n + k)},${Y(p.lo)}`).reverse().concat([o0]);
+    g += `<polygon points="${top.concat(bot).join(' ')}" fill="#ea580c" opacity="0.13"/>`;
+    g += `<polyline points="${[o0].concat(cp.map((p, k) => `${X(n + k)},${Y(p.c)}`)).join(' ')}" fill="none" stroke="#ea580c" stroke-width="2" stroke-dasharray="5 4"/>`;
+  }
   [hi - pad, (hi + lo) / 2, lo + pad].forEach(v => { g += `<text x="${W - R + 4}" y="${Y(v) + 4}" font-size="11" fill="var(--mute)">${fmt(v, dec(v))}</text>`; });
   g += `<text x="${L}" y="${H + VH + 14}" font-size="11" fill="var(--mute)">${esc(bars[0][0].slice(5))}</text>`;
   g += `<text x="${X(n - 1)}" y="${H + VH + 14}" font-size="11" fill="var(--mute)" text-anchor="middle">${esc(bars[n - 1][0].slice(5))}</text>`;
   if (m) g += `<text x="${W - R}" y="${H + VH + 14}" font-size="11" fill="var(--accent)" text-anchor="end">預測到 ${esc(path[m - 1].d.slice(5))}</text>`;
   return `<svg viewBox="0 0 ${W} ${H + VH + 20}" onclick="pickBar(event, '${esc(code)}')" role="img" aria-label="${esc(code)} K 線圖">${g}</svg>` +
-    `<div class="sub" id="kci-${esc(code)}">點一根 K 線看當天價格。藍色虛線＝Kronos 預測中間值，淡藍色＝8 次模擬中間 6 成；橘線 20 日、紫線 60 日均線</div>`;
+    `<div class="sub" id="kci-${esc(code)}">點一根 K 線看當天價格。橘色＝Claude（過去 5 年相似情況實際走勢，中間 6 成範圍），藍色＝Kronos 預測；灰線 20 日、紫線 60 日均線</div>`;
 }
 function pickBar(ev, code) {
   const s = KR && KR.stocks && KR.stocks[code];
