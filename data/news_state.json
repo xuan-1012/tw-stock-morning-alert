@@ -3,16 +3,6 @@
 "ref": {},
 "sent": [
 [
-"$50",
-"000",
-"bitcoin",
-"closer",
-"deepen",
-"doubts",
-"slides",
-"tech"
-],
-[
 "00",
 "50",
 "三年",
@@ -7924,13 +7914,22 @@
 "迎a",
 "達6",
 "骨文"
+],
+[
+"congressman",
+"day",
+"have",
+"huang",
+"jensen",
+"lost",
+"may",
+"nvidia",
+"resigned",
+"sold",
+"stock"
 ]
 ],
 "themes": [
-[
-"台積電",
-"營收"
-],
 [
 "bitcoin",
 "crypto",
@@ -8383,6 +8382,11 @@
 "營收",
 "美光",
 "財報"
+],
+[
+"jensen",
+"nvidia",
+"resign"
 ]
 ]
 }
