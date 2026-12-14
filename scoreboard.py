@@ -154,7 +154,7 @@ def kronos_block():
         log = list(csv.DictReader(fh))
     days = sorted(x[:8] for x in os.listdir(os.path.join(DATA, "market")) if x.endswith(".csv"))
     days = [f"{d[:4]}-{d[4:6]}-{d[6:]}" for d in days]
-    d1, d20 = [], []
+    d1, d20, c20s = [], [], []
     for r in sorted(log, key=lambda r: r["date"]):
         last = num(r["last"])
         if not last or r["date"] not in days:
@@ -167,8 +167,8 @@ def kronos_block():
         if num(r["r20"]) is not None and i < len(days):
             c20 = close_of(r["code"], days[i])
             if c20 and c20 != last and num(r["r20"]) != 0:
-                d20.append((num(r["r20"]) > 0) == (c20 > last))
-    return {"all": rate(d1), "last40": rate(d1[-40:]), "r20_sign": rate(d20)}
+                (c20s if r["kind"] == "claude" else d20).append((num(r["r20"]) > 0) == (c20 > last))
+    return {"all": rate(d1), "last40": rate(d1[-40:]), "r20_sign": rate(d20), "claude_r20_sign": rate(c20s)}
 
 
 def build():
@@ -230,6 +230,9 @@ def text(sb):
         L.append(f"  Kronos 明天方向：{kr['all']['hit']}/{kr['all']['n']}（{kr['all']['pct']}%）"
                  + (f"；20 天方向 {kr['r20_sign']['hit']}/{kr['r20_sign']['n']}（{kr['r20_sign']['pct']}%）"
                     if (kr.get("r20_sign") or {}).get("n") else ""))
+    if (kr.get("claude_r20_sign") or {}).get("n"):
+        c = kr["claude_r20_sign"]
+        L.append(f"  Claude 20 天走勢方向：{c['hit']}/{c['n']}（{c['pct']}%）")
     tl = sb.get("trend_list") or {}
     if tl.get("days"):
         L.append(f"  趨勢清單：選出後 {tl['hold']} 個交易日平均 {tl['avg_pct']:+.2f}%，同期 0050 {tl['etf0050_pct']:+.2f}%；"
