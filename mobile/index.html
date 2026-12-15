@@ -51,6 +51,18 @@ button:disabled{opacity:.5}
 .klink{color:var(--accent);cursor:pointer;white-space:nowrap}
 .err{color:var(--up);font-size:12px}
 .empty{color:var(--mute);padding:8px 0}
+.wrap{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+[data-sec]{display:none}
+body[data-tab="home"] [data-sec~="home"],body[data-tab="alert"] [data-sec~="alert"],body[data-tab="trend"] [data-sec~="trend"],body[data-tab="score"] [data-sec~="score"],body[data-tab="news"] [data-sec~="news"]{display:block}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.tile{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:14px;padding:12px 14px;text-align:left;font:inherit;display:flex;gap:10px;align-items:center}
+.tile svg{flex:none;color:var(--accent)}
+.tile b{display:block;font-size:15px}
+.tile span{display:block;color:var(--mute);font-size:12px;font-weight:400}
+.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;background:var(--card);border-top:1px solid var(--line);padding:4px max(6px,env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left))}
+.tabbar button{flex:1;background:none;color:var(--mute);border-radius:10px;padding:6px 0 4px;display:flex;flex-direction:column;align-items:center;gap:2px;font:600 11px inherit}
+.tabbar button.on{color:var(--accent)}
+.ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 </style>
 </head>
 <body>
@@ -59,17 +71,30 @@ button:disabled{opacity:.5}
     <div><h1>台股看盤</h1><div class="sub" id="upd">載入中…</div></div>
     <button id="btn" onclick="load()">更新</button>
   </header>
-  <div class="card"><h2>大盤</h2><div id="idx" class="grid"><div class="empty">載入中…</div></div></div>
-  <div class="card"><h2>我的觀察股 <span class="sub" id="src"></span></h2><div id="watch"><div class="empty">載入中…</div></div></div>
-  <div class="card"><h2>到價提醒／模擬條件單</h2><div id="alerts"><div class="empty">載入中…</div></div>
+  <div class="card" data-sec="home"><h2>大盤</h2><div id="idx" class="grid"><div class="empty">載入中…</div></div></div>
+  <div data-sec="home"><div class="tiles">
+    <button class="tile" onclick="go('alert')"><svg class="ic" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21a2 2 0 0 0 4 0"/></svg><div><b>到價提醒</b><span>設價位・模擬條件單</span></div></button>
+    <button class="tile" onclick="go('trend')"><svg class="ic" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg><div><b>趨勢清單</b><span>今天最強的股票</span></div></button>
+    <button class="tile" onclick="go('score')"><svg class="ic" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg><div><b>預測成績單</b><span>預測準不準</span></div></button>
+    <button class="tile" onclick="go('news')"><svg class="ic" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8M8 13h8M8 17h5"/></svg><div><b>新聞・美股</b><span>重點與影響</span></div></button>
+  </div></div>
+  <div class="card" data-sec="home"><h2>我的觀察股 <span class="sub" id="src"></span></h2><div id="watch"><div class="empty">載入中…</div></div></div>
+  <div class="card" data-sec="alert"><h2>到價提醒／模擬條件單</h2><div id="alerts"><div class="empty">載入中…</div></div>
     <div class="af"><input id="ac" inputmode="numeric" placeholder="代號"><select id="ad"><option value="below">跌到</option><option value="above">漲到</option></select><input id="ap" inputmode="decimal" placeholder="價格"><select id="aa"><option value="notify">只通知</option><option value="buy">模擬買進</option><option value="sell">模擬賣出</option></select><input id="as" inputmode="numeric" placeholder="股數"><button id="ab" onclick="addAlert()">新增</button></div>
     <div class="sub" id="amsg" style="margin-top:6px">碰到價位就寄信；選模擬買進／賣出會在「你的條件單（模擬）」帳戶成交。沒有接券商，不是真的下單。</div></div>
-  <div class="card"><h2>今日趨勢清單 <span class="sub" id="tlu"></span></h2><div id="trend"><div class="empty">載入中…</div></div></div>
-  <div class="card"><h2>預測成績單 <span class="sub" id="sbu"></span></h2><div id="score"><div class="empty">載入中…</div></div></div>
-  <div class="card"><h2>美股・期貨・加密貨幣</h2><div id="us" class="grid"></div></div>
-  <div class="card news"><h2>新聞（重點與影響，觀察股優先）</h2><div id="news"></div></div>
-  <div class="sub" style="text-align:center;margin-top:14px">台股、台指期即時；美股為最新報價（休市時顯示上一交易日）。紅漲綠跌。不是投資建議。</div>
+  <div class="card" data-sec="trend"><h2>今日趨勢清單 <span class="sub" id="tlu"></span></h2><div id="trend"><div class="empty">載入中…</div></div></div>
+  <div class="card" data-sec="score"><h2>預測成績單 <span class="sub" id="sbu"></span></h2><div id="score"><div class="empty">載入中…</div></div></div>
+  <div class="card" data-sec="news"><h2>美股・期貨・加密貨幣</h2><div id="us" class="grid"></div></div>
+  <div class="card news" data-sec="news"><h2>新聞（重點與影響，觀察股優先）</h2><div id="news"></div></div>
+  <div class="sub" data-sec="home news" style="text-align:center;margin-top:14px">台股、台指期即時；美股為最新報價（休市時顯示上一交易日）。紅漲綠跌。不是投資建議。</div>
 </div>
+<nav class="tabbar">
+  <button data-t="home" onclick="go('home')"><svg class="ic" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>首頁</button>
+  <button data-t="alert" onclick="go('alert')"><svg class="ic" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21a2 2 0 0 0 4 0"/></svg>提醒</button>
+  <button data-t="trend" onclick="go('trend')"><svg class="ic" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg>趨勢</button>
+  <button data-t="score" onclick="go('score')"><svg class="ic" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>成績</button>
+  <button data-t="news" onclick="go('news')"><svg class="ic" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8M8 13h8M8 17h5"/></svg>新聞</button>
+</nav>
 <script>
 window.onerror = function (m, src, l, c) { var u = document.getElementById('upd'); if (u) u.textContent = '錯誤：' + m + ' @' + l + ':' + c; };
 </script>
@@ -323,6 +348,15 @@ function load() {
   $('btn').disabled = true;
   google.script.run.withSuccessHandler(render).withFailureHandler(fail).getData();
 }
+function go(t) {
+  document.body.dataset.tab = t;
+  document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  window.scrollTo(0, 0);
+  try { sessionStorage.setItem('tab', t); } catch (e) {}
+}
+let TAB0 = 'home';
+try { TAB0 = sessionStorage.getItem('tab') || 'home'; } catch (e) {}
+go(TAB0);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); else clearTimeout(timer); });
 load();
 </script>
