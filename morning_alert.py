@@ -365,7 +365,7 @@ def build():
                              "、".join(f"{k} {v[2]:+.2f}%" for k, v in us.items() if v))
         ex = explain(allst, {c: nm.get(c, c) for c in WATCH})
         ex_by_id = {id(x): e for x, e in zip(allst, ex["items"])}
-        top = [x for x in top if matters(ex_by_id[id(x)], x)][:5]   # drop news with no clear effect on you
+        top = [x for x in top if matters(ex_by_id[id(x)], x) or "MACRO" in x["kw"]][:5]   # US data (NFP/CPI/rates) always shown   # drop news with no clear effect on you
         if ex["overall"]:
             lines += ["【一句話重點】", f"  {ex['overall']}", ""]
         if top:

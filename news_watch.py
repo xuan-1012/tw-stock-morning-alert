@@ -1,5 +1,8 @@
 """盤後快訊：週一到週五 17:00～08:45（日本時間）每 15 分鐘由 cron-job.org 觸發一次。
 
+2026-12-16 起：晚上只有「觀察股本身的重大消息」才馬上寄。大盤新聞、美國經濟數據、價格大動
+都不在晚上寄，改由早上 6:40 的開盤前提示（morning_alert.py）一次整理。
+
 目標是「少而準、要快」：不是有關鍵字就寄，而是幫每則新聞打分數，夠重要才馬上寄。
   分數 =  主角（輝達、台積電、川普、Fed、比特幣…）            +2
         + 重大動作字眼（宣布、暴跌、關稅、制裁、漲停、回歸…）  +3
@@ -305,6 +308,10 @@ def main(dry, show_all=False):
         if any(len(kw & t) >= 3 or (kw == t and len(kw) >= 2) for t in themes + [set(h["kw"]) for h in hot]):
             continue                                   # 同一個主題換個標題又出現：不重複寄
         hot.append(s)
+    hot = [s for s in hot if s.get("mine")]            # 晚上只寄觀察股的重大消息；其他的整理進早上那封
+    if triggers:
+        print("價格大動（不寄，早上信會整理）：", "；".join(triggers))
+    triggers = []
     print(f"{now:%Y-%m-%d %H:%M} 價格觸發 {len(triggers)} 個，重要新聞 {len(hot)} 則（共 {len(all_stories)} 件事）")
     if not triggers and not hot:
         if not dry:
@@ -348,7 +355,7 @@ def main(dry, show_all=False):
         lines.append("")
     lines.append("【目前行情】")
     lines += table
-    lines += ["", "有重大消息才寄（每 15 分鐘檢查；同一件事只寄一次）。這是通知，不是預測，也不是投資建議。"]
+    lines += ["", "晚上只在觀察股有重大消息時才寄；其他新聞早上 6:40 那封一起整理。這是通知，不是預測，也不是投資建議。"]
     subject = "【快訊】" + (hot[0]["title"] if hot else triggers[0])[:45]
     print(subject + "\n\n" + "\n".join(lines))
     if dry:
