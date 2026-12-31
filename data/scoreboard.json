@@ -1,18 +1,18 @@
 {
- "updated": "2026-12-31 03:30",
+ "updated": "2026-12-31 15:11",
  "since": "2026-11-26",
  "open": {
   "all": {
-   "n": 144,
-   "mae_model": 1.45,
-   "mae_flat": 2.11,
-   "better_pct": 59.7
+   "n": 152,
+   "mae_model": 1.4,
+   "mae_flat": 2.08,
+   "better_pct": 60.3
   },
   "last10": {
-   "n": 78,
-   "mae_model": 1.12,
+   "n": 80,
+   "mae_model": 1.06,
    "mae_flat": 1.66,
-   "better_pct": 58.4
+   "better_pct": 57.7
   }
  },
  "direction": {
@@ -51,14 +51,14 @@
  },
  "after_open": {
   "model": {
-   "n": 106,
-   "hit": 71,
-   "pct": 67.0
+   "n": 114,
+   "hit": 77,
+   "pct": 67.5
   },
   "gap_rule": {
-   "n": 126,
-   "hit": 84,
-   "pct": 66.7
+   "n": 134,
+   "hit": 89,
+   "pct": 66.4
   }
  },
  "news": {
@@ -114,11 +114,11 @@
   {
    "name": "S2 大盤過濾突破（Claude 模擬）",
    "start": "2026-11-19",
-   "day": "2026-12-30",
-   "equity": 182775,
+   "day": "2026-12-31",
+   "equity": 184311,
    "start_equity": 200000.0,
-   "ret_pct": -8.61,
-   "etf0050_pct": -2.76,
+   "ret_pct": -7.84,
+   "etf0050_pct": -3.4,
    "curve": [
     {
      "day": "2026-11-19",
@@ -235,17 +235,21 @@
     {
      "day": "2026-12-30",
      "equity": 182775
+    },
+    {
+     "day": "2026-12-31",
+     "equity": 184311
     }
    ]
   },
   {
    "name": "S3 月營收動能（Claude 模擬）",
    "start": "2026-12-03",
-   "day": "2026-12-30",
-   "equity": 168686,
+   "day": "2026-12-31",
+   "equity": 169420,
    "start_equity": 200000.0,
-   "ret_pct": -15.66,
-   "etf0050_pct": -5.96,
+   "ret_pct": -15.29,
+   "etf0050_pct": -6.58,
    "curve": [
     {
      "day": "2026-12-03",
@@ -322,17 +326,21 @@
     {
      "day": "2026-12-30",
      "equity": 168686
+    },
+    {
+     "day": "2026-12-31",
+     "equity": 169420
     }
    ]
   },
   {
    "name": "S4 營收＋新聞（Claude 模擬）",
    "start": "2026-12-08",
-   "day": "2026-12-30",
-   "equity": 193491,
+   "day": "2026-12-31",
+   "equity": 194356,
    "start_equity": 200000.0,
-   "ret_pct": -3.25,
-   "etf0050_pct": -0.16,
+   "ret_pct": -2.82,
+   "etf0050_pct": -0.82,
    "curve": [
     {
      "day": "2026-12-08",
@@ -397,22 +405,26 @@
     {
      "day": "2026-12-30",
      "equity": 193491
+    },
+    {
+     "day": "2026-12-31",
+     "equity": 194356
     }
    ]
   }
  ],
  "trend_list": {
-  "days": 11,
+  "days": 12,
   "hold": 5,
-  "avg_pct": 10.01,
-  "etf0050_pct": 0.23,
-  "beat_days": 11
+  "avg_pct": 9.89,
+  "etf0050_pct": 0.58,
+  "beat_days": 12
  },
  "kronos": {
   "all": {
-   "n": 57,
-   "hit": 25,
-   "pct": 43.9
+   "n": 63,
+   "hit": 28,
+   "pct": 44.4
   },
   "last40": {
    "n": 40,
@@ -790,6 +802,21 @@
    },
    "open_mae": 0.76,
    "flat_mae": 0.96
+  },
+  {
+   "date": "2026-12-31",
+   "dir": {
+    "n": 0,
+    "hit": 0,
+    "pct": null
+   },
+   "news": {
+    "n": 0,
+    "hit": 0,
+    "pct": null
+   },
+   "open_mae": 0.61,
+   "flat_mae": 1.51
   }
  ]
 }
