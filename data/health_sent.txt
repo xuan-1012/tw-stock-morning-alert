@@ -12,3 +12,4 @@
 2026-12-30 morning
 2026-12-31 morning
 2027-01-01 morning
+2027-01-01 evening
